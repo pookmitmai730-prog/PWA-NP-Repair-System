@@ -92,6 +92,13 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
     return s;
   };
 
+  const getOldJobIdValue = (job) => {
+    if (!job || typeof job !== 'object') return '';
+    const val = job.OldJobID || job.oldJobId || job.oldjobid || job.Old_Job_ID || job.previousJobId || '';
+    const str = String(val).trim();
+    return str === '-' ? '' : str;
+  };
+
   const handleSearch = (e) => {
     e.preventDefault();
     if (!searchTerm.trim() || !jobs) return;
@@ -108,8 +115,17 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
     const found = jobsArray.find(j => {
       const receivedNo = String(j.receivedNo || j.smart1662No || j.JobID || j.id || '').toLowerCase();
       const jobID = String(j.JobID || j.id || '').toLowerCase();
+      const oldJobID = getOldJobIdValue(j).toLowerCase();
       const phone = String(j.phone || j.Phone || '').toLowerCase();
-      return receivedNo === term || jobID === term || receivedNo.includes(term) || phone.includes(term);
+      return (
+        receivedNo === term ||
+        jobID === term ||
+        oldJobID === term ||
+        receivedNo.includes(term) ||
+        jobID.includes(term) ||
+        oldJobID.includes(term) ||
+        phone.includes(term)
+      );
     });
 
     setSearchResult(found || null);
@@ -143,6 +159,7 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
 
     return {
       receivedNo: job.receivedNo || job.smart1662No || job.JobID || job.id || '-',
+      oldJobId: getOldJobIdValue(job),
       status: job.status || job.Status || 'PENDING',
       complaintTopic: job.complaintTopic || job.issueType || job.IssueType || 'แจ้งซ่อมท่อประปา',
       location: job.location || job.Location || '-',
@@ -226,7 +243,7 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
             type="text" 
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="ป้อนเลขที่รับแจ้ง (เช่น S2026101900440) หรือเบอร์โทรศัพท์..."
+            placeholder="ป้อนเลขที่รับแจ้ง (ใหม่/เดิม) หรือเบอร์โทรศัพท์..."
             className="w-full bg-slate-900/90 border border-slate-700/80 rounded-2xl pl-11 pr-4 py-3.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/30 font-mono tracking-wide transition shadow-inner"
           />
         </div>
@@ -246,7 +263,7 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
               <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 pb-4">
                 <div className="space-y-1">
                   <span className="text-[10px] text-slate-400 uppercase tracking-widest font-bold block">เลขที่รับแจ้ง (Tracking No.)</span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400 text-lg sm:text-xl">
                       {jobInfo.receivedNo}
                     </span>
@@ -254,6 +271,11 @@ export default function TrackingSearch({ jobs = [], teams = [] }) {
                       กปภ.
                     </span>
                   </div>
+                  {jobInfo.oldJobId && (
+                    <p className="text-[11px] text-amber-300/90 font-mono">
+                      เลขที่รับแจ้งเดิม: <span className="font-bold">{jobInfo.oldJobId}</span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="text-right space-y-1">
