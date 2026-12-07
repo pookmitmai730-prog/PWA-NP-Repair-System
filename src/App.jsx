@@ -399,6 +399,9 @@ export default function App() {
     );
   }
 
+  const isReportActive = ['reports', 'report_repair_cost', 'report_dma_repair'].includes(currentView);
+  const isFieldActive = currentView === 'field';
+
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
       <div className="bg-slate-900 text-white py-2 px-4 text-xs flex flex-wrap justify-between items-center border-b border-slate-800 sticky top-0 z-40">
@@ -428,10 +431,15 @@ export default function App() {
             <Calculator className="w-3.5 h-3.5" /> <span>ฟอร์มจ้างซ่อม</span>
           </button>
 
+          {/* ปุ่มเมนูรายงาน: รูปแบบปุ่มเต็มเหมือน ศูนย์ควบคุม / ฟอร์มจ้างซ่อม โทนสีฟ้าและเปลี่ยนสีเมื่อกด */}
           <div className="relative">
             <button
               onClick={() => setIsReportsMenuOpen(!isReportsMenuOpen)}
-              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${['reports', 'report_repair_cost', 'report_dma_repair'].includes(currentView) ? 'bg-indigo-600 font-bold text-white' : 'text-slate-400 hover:text-white'}`}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                isReportActive
+                  ? 'bg-sky-600 hover:bg-sky-500 font-bold text-white shadow-sm'
+                  : 'bg-sky-600/80 hover:bg-sky-600 text-white'
+              }`}
             >
               <BarChart3 className="w-3.5 h-3.5" />
               <span>รายงาน</span>
@@ -442,19 +450,19 @@ export default function App() {
               <div className="absolute right-0 mt-2 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden z-50 py-1">
                 <button
                   onClick={() => { setCurrentView('reports'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 ${currentView === 'reports' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-300 hover:bg-slate-800'}`}
+                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'reports' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
                 >
                   <span>1. รายงานภาพรวมซ่อมท่อ</span>
                 </button>
                 <button
                   onClick={() => { setCurrentView('report_repair_cost'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 ${currentView === 'report_repair_cost' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-300 hover:bg-slate-800'}`}
+                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_repair_cost' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
                 >
                   <span>2. รายงานการเบิกซ่อมท่อ</span>
                 </button>
                 <button
                   onClick={() => { setCurrentView('report_dma_repair'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 ${currentView === 'report_dma_repair' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-300 hover:bg-slate-800'}`}
+                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_dma_repair' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
                 >
                   <span>3. รายงานจุดซ่อมท่อในแต่ละ DMA</span>
                 </button>
@@ -462,7 +470,15 @@ export default function App() {
             )}
           </div>
 
-          <button onClick={() => { setCurrentView('field'); setIsReportsMenuOpen(false); }} className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${currentView === 'field' ? 'bg-emerald-600 font-bold text-white' : 'text-slate-400 hover:text-white'}`}>
+          {/* ปุ่มจำลองหน้าช่าง: รูปแบบปุ่มเต็มเหมือน ศูนย์ควบคุม / ฟอร์มจ้างซ่อม โทนสีส้มและเปลี่ยนสีเมื่อกด */}
+          <button
+            onClick={() => { setCurrentView('field'); setIsReportsMenuOpen(false); }}
+            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+              isFieldActive
+                ? 'bg-orange-600 hover:bg-orange-500 font-bold text-white shadow-sm'
+                : 'bg-orange-600/80 hover:bg-orange-600 text-white'
+            }`}
+          >
             <Smartphone className="w-3.5 h-3.5" /> <span>จำลองหน้าช่าง</span>
           </button>
 
