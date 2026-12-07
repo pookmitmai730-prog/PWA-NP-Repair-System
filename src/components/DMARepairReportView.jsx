@@ -1,12 +1,16 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { MapContainer, TileLayer, Polygon, Marker, Popup, Tooltip, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import initSqlJs from 'sql.js'
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
-import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search } from 'lucide-react';
+import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
+
+// 📊 ข้อมูลชีต Teams ใน Google Sheets (PWA_Repair_Database_V2)
+const TEAMS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
+const TEAMS_SHEET_GID = "92380056";
 
 // 🗺️ พาธไฟล์ขอบเขตพื้นที่ DMA (.gpkg) ในโฟลเดอร์ public/
 const DMA_GPKG_URL = "/B5522027_DMA_BOUNDARY.gpkg";
@@ -50,6 +54,137 @@ const CUSTOM_ZONE_OVERRIDES = {
   '6af04d4f8d0faf878827f0ec': 'NO DMA',
   '6af04d4f8d0faf878827f0f0': 'น.ค่ายพระยอดเมืองขวางจ่ายภายนอกค่าย',
   '6af04d4f8d0faf878827f0f1': 'น.ค่ายพระยอดเมืองขวางจ่ายภายในค่าย',
+};
+
+const getWaysReportValue = (job) => {
+  return String(
+    job?.WaysReport ||
+    job?.waysReport ||
+    job?.WayReport ||
+    job?.wayReport ||
+    ''
+  ).trim();
+};
+
+const getJobUniqueKey = (job, fallbackIdx = 0) => {
+  return String(job?.JobID || job?.jobId || job?.receivedNo || job?.id || job?.sheetRowKey || `job-${fallbackIdx}`);
+};
+
+// แยกชื่อทีมหลัก และรายการเบอร์โทรที่ถูกต้องออกจากข้อความทีมซ่อม
+const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
+  const combinedInput = `${String(rawText || '')} ${String(extraPhone || '')}`.trim();
+  if (!combinedInput || combinedInput === '-') {
+    return { baseName: '', phones: [] };
+  }
+
+  // ดึงเบอร์โทรที่อยู่ในวงเล็บหรือรูปแบบเบอร์โทรไทย/มือถือ
+  const phones = [];
+  const seenPhones = new Set();
+  const addPhone = (rawPhone) => {
+    const cleaned = String(rawPhone || '').replace(/[^\d]/g, '');
+    if (cleaned.length >= 8 && !seenPhones.has(cleaned)) {
+      seenPhones.add(cleaned);
+      phones.push(cleaned);
+    }
+  };
+
+  // ดึงเลขในวงเล็บก่อน เช่น (0962922033) หรือ (096-292-2033)
+  const parenMatches = combinedInput.match(/\(([^()]*)\)/g) || [];
+  parenMatches.forEach((p) => {
+    const inner = p.slice(1, -1).trim();
+    if (/^\d[\d\s\-]{7,14}$/.test(inner)) {
+      addPhone(inner);
+    }
+  });
+
+  // ดึงเบอร์โทรนอกวงเล็บเพิ่มเติม
+  const rawPhoneMatches = combinedInput.match(/\b0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}\b/g) || [];
+  rawPhoneMatches.forEach((m) => addPhone(m));
+
+  // ล้างวงเล็บว่าง เช่น (-), (.), () และเบอร์โทรออก เพื่อหาชื่อทีมหลัก
+  const baseName = combinedInput
+    .replace(/\((?:\s*[-–—.,/\\]*\s*)\)/g, ' ')
+    .replace(/\(\s*0\d[\d\s\-]{6,14}\s*\)/g, ' ')
+    .replace(/\b0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return { baseName, phones };
+};
+
+// 📊 ดึงข้อมูลแถวจากชีต Teams ผ่าน Google Apps Script Web App (?action=teams) ก่อน แล้วสำรองด้วย Google Visualization API
+const fetchTeamsFromGoogleSheet = async () => {
+  try {
+    const appRes = await fetch(`${WEB_APP_URL}?action=teams`, { cache: 'no-store' });
+    if (appRes.ok) {
+      const appData = await appRes.json();
+      const rawList = Array.isArray(appData)
+        ? appData
+        : Array.isArray(appData?.data)
+        ? appData.data
+        : Array.isArray(appData?.teams)
+        ? appData.teams
+        : [];
+      if (rawList.length > 0) {
+        return rawList;
+      }
+    }
+  } catch (appErr) {
+    console.warn("Fallback to gviz for Teams sheet:", appErr);
+  }
+
+  const gvizUrl = `https://docs.google.com/spreadsheets/d/${TEAMS_SHEET_ID}/gviz/tq?tqx=out:json&gid=${TEAMS_SHEET_GID}`;
+  const response = await fetch(gvizUrl, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`ไม่สามารถโหลดชีต Teams ได้ (HTTP ${response.status})`);
+  }
+
+  const rawText = await response.text();
+  const jsonMatch = rawText.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?\s*$/);
+  if (!jsonMatch || !jsonMatch[1]) {
+    throw new Error('รูปแบบข้อมูลจาก Google Sheets ไม่ถูกต้อง');
+  }
+
+  const parsed = JSON.parse(jsonMatch[1]);
+  const cols = parsed?.table?.cols || [];
+  const rows = parsed?.table?.rows || [];
+
+  const colIndexMap = {};
+  cols.forEach((col, idx) => {
+    const key = String(col?.label || col?.id || '').trim().toLowerCase();
+    if (key) colIndexMap[key] = idx;
+  });
+
+  const nameIdx = colIndexMap['teamname'] ?? colIndexMap['name'] ?? 0;
+  const posIdx = colIndexMap['position'] ?? 1;
+  const phoneIdx = colIndexMap['phone'] ?? 2;
+  const roleIdx = colIndexMap['role'] ?? -1;
+
+  const list = [];
+  rows.forEach((r) => {
+    const cells = r?.c || [];
+    const getCellVal = (i) => {
+      if (i < 0 || !cells[i]) return '';
+      const v = cells[i].v;
+      return v === null || v === undefined ? '' : String(v).trim();
+    };
+
+    const teamName = getCellVal(nameIdx);
+    const position = getCellVal(posIdx);
+    const phone = getCellVal(phoneIdx);
+    const role = getCellVal(roleIdx);
+
+    if (!teamName || teamName.toLowerCase() === 'teamname') return;
+
+    list.push({
+      teamName,
+      position,
+      phone,
+      role
+    });
+  });
+
+  return list;
 };
 
 const applyCustomZoneOverride = (rawLabel) => {
@@ -442,8 +577,9 @@ function MapClickHandler({ onMapClick }) {
   return null;
 }
 
-export default function DmaMapReport({ jobs: propJobs }) {
+export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) {
   const [jobsData, setJobsData] = useState([]);
+  const [teamsData, setTeamsData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [dmaZones, setDmaZones] = useState([]);
   const [loadingDma, setLoadingDma] = useState(false);
@@ -458,6 +594,22 @@ export default function DmaMapReport({ jobs: propJobs }) {
   const [endDate, setEndDate] = useState('');
   const [clickedReport, setClickedReport] = useState(null);
 
+  // 📍 พื้นที่ DMA ที่ถูกเลือก + สถานะหน้าต่างใหม่จุดซ่อมที่ยังไม่ดำเนินการ
+  const [selectedDmaZone, setSelectedDmaZone] = useState(null);
+  const [isPendingWindowOpen, setIsPendingWindowOpen] = useState(false);
+  const externalPendingWinRef = useRef(null);
+
+  // 📌 เงื่อนไขการกรองที่ดึงมาจากคอลัมน์ WaysReport
+  const [selectedWaysReport, setSelectedWaysReport] = useState('ALL');
+
+  // 🛠️ การเลือกแถว + เลือกทีมซ่อมใหม่ + ปุ่มบันทึกข้อมูลเพื่ออัปเดต ActionDma เป็นชื่อ DMA ที่เลือก
+  const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+  const [batchSelectedTeam, setBatchSelectedTeam] = useState('');
+  const [customTeamAssignments, setCustomTeamAssignments] = useState({});
+  const [actionDmaUpdatedKeys, setActionDmaUpdatedKeys] = useState({});
+  const [isBatchSaving, setIsBatchSaving] = useState(false);
+  const [saveSuccessMessage, setSaveSuccessMessage] = useState('');
+
   // 📍 สถานะเปิด/ปิดสัญลักษณ์จุดซ่อมบนแผนที่ (เริ่มต้นแสดงพร้อมกันทั้งสองอย่าง)
   const [showPendingMarkers, setShowPendingMarkers] = useState(true);
   const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
@@ -466,6 +618,17 @@ export default function DmaMapReport({ jobs: propJobs }) {
   const [mapLayerMode, setMapLayerMode] = useState('streets');
 
   const todayStr = new Date().toISOString().split('T')[0];
+
+  // โหลด Google Fonts ('Sarabun' & 'Noto Sans Thai') สำหรับหน้าหลัก
+  useEffect(() => {
+    const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
+    if (!document.querySelector(`link[href="${fontHref}"]`)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = fontHref;
+      document.head.appendChild(link);
+    }
+  }, []);
 
   const parseJobDate = (rawDate) => {
     if (!rawDate || rawDate === '-') return null;
@@ -483,6 +646,220 @@ export default function DmaMapReport({ jobs: propJobs }) {
     return isNaN(parsedDate.getTime()) ? null : parsedDate;
   };
 
+  // ดึงรายชื่อทีมซ่อมจากตาราง Teams: ถ้าชื่อซ้ำกันให้แสดงรายการเดียว และถ้ามีเบอร์โทรให้แสดง (เบอร์โทร) ส่วนไม่มีเบอร์โทรไม่ต้องต่อท้าย
+  const teamNamesFromTable = useMemo(() => {
+    const groupedByName = new Map();
+
+    const addEntry = (rawName, rawPhone = '') => {
+      const { baseName, phones } = parseTeamNameAndPhones(rawName, rawPhone);
+      if (!baseName) return;
+
+      const key = baseName.toLowerCase();
+      if (!groupedByName.has(key)) {
+        groupedByName.set(key, {
+          baseName,
+          phones: new Set()
+        });
+      }
+      const entry = groupedByName.get(key);
+      phones.forEach((p) => entry.phones.add(p));
+    };
+
+    const extractFromCollection = (col) => {
+      if (!col) return;
+      if (Array.isArray(col)) {
+        col.forEach((item) => {
+          if (typeof item === 'string') {
+            addEntry(item);
+          } else if (item && typeof item === 'object') {
+            const namePart =
+              item.teamName ||
+              item.TeamName ||
+              item.name ||
+              item.Name ||
+              item.team ||
+              item.Team ||
+              item.title ||
+              item.Title ||
+              '';
+            const phonePart =
+              item.phone ||
+              item.Phone ||
+              item.tel ||
+              item.Tel ||
+              item.mobile ||
+              item.Mobile ||
+              '';
+            addEntry(namePart, phonePart);
+          }
+        });
+      } else if (typeof col === 'object') {
+        Object.values(col).forEach((item) => {
+          if (typeof item === 'string') addEntry(item);
+          else if (item && typeof item === 'object') {
+            const namePart =
+              item.teamName ||
+              item.TeamName ||
+              item.name ||
+              item.Name ||
+              item.team ||
+              item.Team ||
+              '';
+            const phonePart =
+              item.phone ||
+              item.Phone ||
+              item.tel ||
+              item.Tel ||
+              '';
+            addEntry(namePart, phonePart);
+          }
+        });
+      }
+    };
+
+    extractFromCollection(propTeams);
+    extractFromCollection(teamsData);
+
+    // สำรองรายชื่อทีมจากข้อมูลใบงานหากยังไม่ได้โหลดชีต Teams
+    if (groupedByName.size === 0 && Array.isArray(jobsData)) {
+      jobsData.forEach((job) => {
+        const techVal = job?.Technician || job?.technician || job?.Team || '';
+        addEntry(techVal);
+      });
+    }
+
+    return Array.from(groupedByName.values()).map(({ baseName, phones }) => {
+      const phoneList = Array.from(phones);
+      if (phoneList.length > 0) {
+        return `${baseName} (${phoneList.join(') (')})`;
+      }
+      return baseName;
+    });
+  }, [propTeams, teamsData, jobsData]);
+
+  // รายการเงื่อนไขการกรองที่ดึงมาจากคอลัมน์ WaysReport
+  const waysReportChoices = useMemo(() => {
+    const uniqueWays = new Set();
+    (jobsData || []).forEach((job) => {
+      const val = getWaysReportValue(job);
+      if (val) uniqueWays.add(val);
+    });
+    return Array.from(uniqueWays);
+  }, [jobsData]);
+
+  // คืนค่าทีมซ่อมล่าสุดของใบงาน
+  const getEffectiveTechnician = (job, fallbackIdx = 0) => {
+    const key = getJobUniqueKey(job, fallbackIdx);
+    if (customTeamAssignments[key] !== undefined) {
+      return customTeamAssignments[key];
+    }
+    return job?.Technician || job?.technician || job?.Team || '-';
+  };
+
+  // คืนค่า ActionDma ล่าสุดของใบงาน (เป็นชื่อ DMA ที่เลือก)
+  const getEffectiveActionDma = (job, fallbackIdx = 0) => {
+    const key = getJobUniqueKey(job, fallbackIdx);
+    if (actionDmaUpdatedKeys[key]) {
+      return actionDmaUpdatedKeys[key];
+    }
+    return String(job?.ActionDma || job?.actionDma || '').trim();
+  };
+
+  // ส่งอัปเดตข้อมูลไปยัง Google Apps Script Web App
+  const syncJobUpdateToSheet = async (job, payloadFields) => {
+    const jobId = job?.JobID || job?.jobId || job?.receivedNo || job?.id || '';
+    if (!jobId) return;
+    try {
+      await fetch(WEB_APP_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'updateJob',
+          JobID: jobId,
+          jobId,
+          ...payloadFields
+        })
+      });
+    } catch (err) {
+      console.error('Error syncing job update to Google Sheet:', err);
+    }
+  };
+
+  // กดปุ่มบันทึกข้อมูล -> อัปเดตทีมซ่อมและ ActionDma = ชื่อ DMA ที่เลือก ให้แถวที่เลือก
+  const handleSaveBatchTeamAndAction = async (chosenTeamOverride = null, explicitSelectedKeys = null) => {
+    const chosenTeam = chosenTeamOverride || batchSelectedTeam;
+    if (!chosenTeam || !selectedDmaZone) return;
+
+    const chosenDmaName = selectedDmaZone.name;
+    const activeKeys = Array.isArray(explicitSelectedKeys) ? explicitSelectedKeys : selectedRowKeys;
+    const targetJobs = displayedPendingJobsInDma.filter((j, idx) =>
+      activeKeys.includes(getJobUniqueKey(j, idx))
+    );
+    if (targetJobs.length === 0) return;
+
+    setIsBatchSaving(true);
+    setSaveSuccessMessage('');
+    const targetKeySet = new Set(targetJobs.map((j, idx) => getJobUniqueKey(j, idx)));
+
+    setCustomTeamAssignments((prev) => {
+      const next = { ...prev };
+      targetKeySet.forEach((k) => {
+        next[k] = chosenTeam;
+      });
+      return next;
+    });
+
+    setActionDmaUpdatedKeys((prev) => {
+      const next = { ...prev };
+      targetKeySet.forEach((k) => {
+        next[k] = chosenDmaName;
+      });
+      return next;
+    });
+
+    setJobsData((prevList) =>
+      (prevList || []).map((item, idx) => {
+        const k = getJobUniqueKey(item, idx);
+        if (targetKeySet.has(k)) {
+          return {
+            ...item,
+            Technician: chosenTeam,
+            technician: chosenTeam,
+            Team: chosenTeam,
+            ActionDma: chosenDmaName,
+            actionDma: chosenDmaName
+          };
+        }
+        return item;
+      })
+    );
+
+    for (const job of targetJobs) {
+      await syncJobUpdateToSheet(job, {
+        Technician: chosenTeam,
+        technician: chosenTeam,
+        Team: chosenTeam,
+        ActionDma: chosenDmaName,
+        actionDma: chosenDmaName
+      });
+    }
+
+    setSaveSuccessMessage(`บันทึกข้อมูล ${targetJobs.length} รายการ และอัปเดต ActionDma = "${chosenDmaName}" เรียบร้อยแล้ว`);
+    setIsBatchSaving(false);
+  };
+
+  const fetchTeamsList = async () => {
+    try {
+      const sheetTeams = await fetchTeamsFromGoogleSheet();
+      if (Array.isArray(sheetTeams) && sheetTeams.length > 0) {
+        setTeamsData(sheetTeams);
+      }
+    } catch (error) {
+      console.error("Error fetching teams from sheet:", error);
+    }
+  };
+
   const fetchJobsFromSheet = async () => {
     setLoading(true);
     try {
@@ -493,6 +870,11 @@ export default function DmaMapReport({ jobs: propJobs }) {
       } else if (data && typeof data === 'object') {
         const list = Array.isArray(data.data) ? data.data : Object.values(data);
         setJobsData(list);
+        if (Array.isArray(data.teams) && data.teams.length > 0) {
+          setTeamsData(data.teams);
+        } else if (data.teams && typeof data.teams === 'object') {
+          setTeamsData(Object.values(data.teams));
+        }
       }
     } catch (error) {
       console.error("Error fetching jobs:", error);
@@ -525,6 +907,7 @@ export default function DmaMapReport({ jobs: propJobs }) {
 
   useEffect(() => {
     fetchDmaBoundaries();
+    fetchTeamsList();
   }, []);
 
   useEffect(() => {
@@ -649,10 +1032,344 @@ export default function DmaMapReport({ jobs: propJobs }) {
     });
   }, [jobsData, reportType, startDate, endDate, todayStr]);
 
+  // จุดซ่อมที่ยังไม่ดำเนินการในพื้นที่ DMA ที่เลือก (ก่อนกรองตามลิสต์ WaysReport)
+  const basePendingJobsInSelectedDma = useMemo(() => {
+    if (!selectedDmaZone) return [];
+    return filteredPendingJobs.filter((job) => {
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      return isPointInPolygon({ lat, lng }, selectedDmaZone.paths);
+    });
+  }, [selectedDmaZone, filteredPendingJobs]);
+
+  // จุดซ่อมที่ยังไม่ดำเนินการในพื้นที่ DMA ที่เลือก หลังกรองตามลิสต์ WaysReport
+  const displayedPendingJobsInDma = useMemo(() => {
+    if (selectedWaysReport === 'ALL') return basePendingJobsInSelectedDma;
+    return basePendingJobsInSelectedDma.filter((job) => getWaysReportValue(job) === selectedWaysReport);
+  }, [basePendingJobsInSelectedDma, selectedWaysReport]);
+
+  // สร้างหน้าต่าง browser window ใหม่สำหรับแสดงจุดซ่อมที่ยังไม่ดำเนินการ (ใช้ฟอนต์สไตล์ Google Fonts)
+  const renderPendingJobsInNewWindow = (win, zone, rows, waysFilter, waysOptions, teamsList, selectedKeys, currentBatchTeam) => {
+    if (!win || win.closed || !zone) return;
+
+    const escapeHtml = (str) =>
+      String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const rowsHtml =
+      rows.length === 0
+        ? `<tr><td colspan="7" style="text-align:center;padding:36px;color:#94a3b8;font-weight:600;">ไม่พบจุดซ่อมที่ยังไม่ดำเนินการตามเงื่อนไขที่เลือก</td></tr>`
+        : rows
+            .map((job, idx) => {
+              const rowKey = getJobUniqueKey(job, idx);
+              const isChecked = selectedKeys.includes(rowKey);
+              const techName = getEffectiveTechnician(job, idx);
+              const actionVal = getEffectiveActionDma(job, idx);
+              const wayText = getWaysReportValue(job) || '-';
+              const jobIdText = job.JobID || job.receivedNo || job.id || '-';
+              const timeText = formatThaiDateTime(job.Timestamp || job.timestamp);
+              const locText = job.Location || '-';
+              const descText = job.IssueType || job.Description || '-';
+
+              return `
+                <tr data-row-key="${escapeHtml(rowKey)}">
+                  <td style="text-align:center;padding:12px;">
+                    <input type="checkbox" class="row-check" value="${escapeHtml(rowKey)}" ${isChecked ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
+                  </td>
+                  <td style="padding:12px;font-family:'Sarabun','Noto Sans Thai',monospace;font-weight:700;color:#1d4ed8;">${escapeHtml(jobIdText)}</td>
+                  <td style="padding:12px;color:#475569;">${escapeHtml(timeText)}</td>
+                  <td style="padding:12px;">
+                    <div style="font-weight:700;color:#0f172a;">${escapeHtml(locText)}</div>
+                    <div style="font-size:12px;color:#64748b;margin-top:2px;">${escapeHtml(descText)}</div>
+                  </td>
+                  <td style="padding:12px;">
+                    <span style="display:inline-block;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;">
+                      ${escapeHtml(wayText)}
+                    </span>
+                  </td>
+                  <td style="padding:12px;font-weight:700;color:#312e81;" class="cell-team">${escapeHtml(techName)}</td>
+                  <td style="padding:12px;text-align:center;" class="cell-action">
+                    <span style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;${
+                      actionVal
+                        ? 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;'
+                        : 'background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0;'
+                    }">
+                      ${escapeHtml(actionVal || '-')}
+                    </span>
+                  </td>
+                </tr>
+              `;
+            })
+            .join('');
+
+    const waysOptionHtml = [
+      `<option value="ALL" ${waysFilter === 'ALL' ? 'selected' : ''}>ทั้งหมด (${basePendingJobsInSelectedDma.length})</option>`,
+      ...waysOptions.map(
+        (w) => `<option value="${escapeHtml(w)}" ${waysFilter === w ? 'selected' : ''}>${escapeHtml(w)}</option>`
+      )
+    ].join('');
+
+    const teamOptionHtml = [
+      `<option value="">-- เลือกทีมซ่อมใหม่จากตาราง Teams --</option>`,
+      ...teamsList.map(
+        (t) => `<option value="${escapeHtml(t)}" ${currentBatchTeam === t ? 'selected' : ''}>${escapeHtml(t)}</option>`
+      )
+    ].join('');
+
+    const html = `
+      <!DOCTYPE html>
+      <html lang="th">
+      <head>
+        <meta charset="UTF-8" />
+        <title>จุดซ่อมที่ยังไม่ดำเนินการ - ${escapeHtml(zone.name)}</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
+        <style>
+          * { box-sizing: border-box; font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; }
+          body { margin: 0; font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; background: #f8fafc; color: #0f172a; line-height: 1.5; }
+          .topbar { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); color: #fff; padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12); }
+          .topbar h1 { margin: 0; font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+          .badge-dot { width: 12px; height: 12px; border-radius: 50%; background: ${escapeHtml(zone.color || '#38bdf8')}; border: 2px solid #fff; display: inline-block; }
+          .topbar p { margin: 4px 0 0; font-size: 13px; color: #dbeafe; }
+          .btn-close { background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.3); padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
+          .btn-close:hover { background: rgba(255,255,255,0.26); }
+          .controls { max-width: 1360px; margin: 20px auto 0; padding: 0 20px; }
+          .control-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; box-shadow: 0 2px 8px rgba(15,23,42,0.04); }
+          .control-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .control-group label { font-size: 13px; font-weight: 700; color: #1e293b; }
+          select { padding: 10px 14px; border-radius: 12px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 700; color: #0f172a; background: #f8fafc; cursor: pointer; min-width: 260px; }
+          select.team-select { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }
+          .btn-save { background: #059669; color: #fff; border: none; padding: 10px 18px; border-radius: 12px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25); }
+          .btn-save:hover { background: #047857; }
+          .status-pill { font-size: 12px; font-weight: 700; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 6px 12px; border-radius: 999px; display: none; }
+          .table-wrap { max-width: 1360px; margin: 16px auto 32px; padding: 0 20px; }
+          .table-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; overflow: hidden; box-shadow: 0 4px 14px rgba(15,23,42,0.05); }
+          table { width: 100%; border-collapse: collapse; font-size: 13px; }
+          thead { background: #f1f5f9; color: #334155; border-bottom: 2px solid #e2e8f0; }
+          th { padding: 14px 12px; text-align: left; font-weight: 700; }
+          tbody tr { border-bottom: 1px solid #f1f5f9; transition: background 0.15s ease; }
+          tbody tr:hover { background: #f8fafc; }
+        </style>
+      </head>
+      <body>
+        <div class="topbar">
+          <div>
+            <h1><span class="badge-dot"></span> จุดซ่อมที่ยังไม่ดำเนินการ — ${escapeHtml(zone.name)}</h1>
+            <p>แสดง ${rows.length} รายการ • เลือกไว้ ${selectedKeys.length} รายการ • เลือกทีมซ่อมแล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดต ActionDma = "${escapeHtml(zone.name)}"</p>
+          </div>
+          <button type="button" class="btn-close" onclick="window.close()">ปิดหน้าต่างนี้</button>
+        </div>
+
+        <div class="controls">
+          <div class="control-card">
+            <div class="control-group">
+              <label for="winWaysFilter">เงื่อนไขการกรอง (ช่องทางรับแจ้ง):</label>
+              <select id="winWaysFilter">${waysOptionHtml}</select>
+            </div>
+            <div class="control-group">
+              <label for="winTeamSelect">เลือกทีมซ่อมใหม่ (ตาราง Teams):</label>
+              <select id="winTeamSelect" class="team-select">${teamOptionHtml}</select>
+              <button type="button" id="winSaveBtn" class="btn-save">บันทึกข้อมูล (อัปเดต ActionDma)</button>
+              <span id="winSaveBanner" class="status-pill">บันทึกข้อมูลและอัปเดต ActionDma = "${escapeHtml(zone.name)}" เรียบร้อยแล้ว</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <div class="table-card">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:44px;text-align:center;"><input type="checkbox" id="winCheckAll" style="width:16px;height:16px;cursor:pointer;" /></th>
+                  <th>เลขที่รับแจ้ง</th>
+                  <th>วันเวลารับแจ้ง</th>
+                  <th>สถานที่ / รายละเอียด</th>
+                  <th>ช่องทางรับแจ้ง</th>
+                  <th>ทีมซ่อมปัจจุบัน</th>
+                  <th style="text-align:center;">ชื่อ DMA</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <script>
+          (function() {
+            const waysEl = document.getElementById('winWaysFilter');
+            const teamEl = document.getElementById('winTeamSelect');
+            const saveBtnEl = document.getElementById('winSaveBtn');
+            const checkAllEl = document.getElementById('winCheckAll');
+            const bannerEl = document.getElementById('winSaveBanner');
+            const chosenDmaLabel = ${JSON.stringify(zone.name)};
+
+            const getCheckedKeys = () =>
+              Array.from(document.querySelectorAll('.row-check:checked')).map((el) => el.value);
+
+            const syncSelectAllState = () => {
+              const allChecks = Array.from(document.querySelectorAll('.row-check'));
+              if (checkAllEl) {
+                checkAllEl.checked = allChecks.length > 0 && allChecks.every((c) => c.checked);
+              }
+            };
+
+            syncSelectAllState();
+
+            if (checkAllEl) {
+              checkAllEl.addEventListener('change', function() {
+                document.querySelectorAll('.row-check').forEach((c) => {
+                  c.checked = checkAllEl.checked;
+                });
+              });
+            }
+
+            document.querySelectorAll('.row-check').forEach((c) => {
+              c.addEventListener('change', syncSelectAllState);
+            });
+
+            if (waysEl) {
+              waysEl.addEventListener('change', function() {
+                if (window.opener && typeof window.opener.__onDmaPendingWaysFilterChange === 'function') {
+                  window.opener.__onDmaPendingWaysFilterChange(waysEl.value);
+                }
+              });
+            }
+
+            if (teamEl) {
+              teamEl.addEventListener('change', function() {
+                if (bannerEl) {
+                  bannerEl.style.display = 'none';
+                }
+                if (window.opener && typeof window.opener.__onDmaPendingTeamSelectionChange === 'function') {
+                  window.opener.__onDmaPendingTeamSelectionChange(teamEl.value);
+                }
+              });
+            }
+
+            if (saveBtnEl) {
+              saveBtnEl.addEventListener('click', function() {
+                const chosenTeam = teamEl ? teamEl.value : '';
+                if (!chosenTeam) {
+                  alert('กรุณาเลือกทีมซ่อมใหม่ก่อนกดบันทึกข้อมูล');
+                  return;
+                }
+                const keys = getCheckedKeys();
+                if (keys.length === 0) {
+                  alert('กรุณาเลือกรายการจุดซ่อมอย่างน้อย 1 รายการ');
+                  return;
+                }
+
+                keys.forEach((k) => {
+                  const row = document.querySelector('tr[data-row-key="' + CSS.escape(k) + '"]');
+                  if (row) {
+                    const teamCell = row.querySelector('.cell-team');
+                    const actionCell = row.querySelector('.cell-action');
+                    if (teamCell) teamCell.textContent = chosenTeam;
+                    if (actionCell) {
+                      const span = document.createElement('span');
+                      span.style.cssText = 'display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;';
+                      span.textContent = chosenDmaLabel;
+                      actionCell.innerHTML = '';
+                      actionCell.appendChild(span);
+                    }
+                  }
+                });
+
+                if (bannerEl) {
+                  bannerEl.style.display = 'inline-block';
+                }
+
+                if (window.opener && typeof window.opener.__onDmaPendingBatchSaveClick === 'function') {
+                  window.opener.__onDmaPendingBatchSaveClick(chosenTeam, keys);
+                }
+              });
+            }
+          })();
+        </script>
+      </body>
+      </html>
+    `;
+
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  };
+
+  const handleOpenPendingNewWindow = () => {
+    if (!selectedDmaZone) return;
+    const initialKeys = displayedPendingJobsInDma.map((j, idx) => getJobUniqueKey(j, idx));
+    const defaultTeam = batchSelectedTeam || teamNamesFromTable[0] || '';
+    setSelectedRowKeys(initialKeys);
+    setBatchSelectedTeam(defaultTeam);
+    setSaveSuccessMessage('');
+
+    const newWin = window.open('', '_blank', 'width=1280,height=820,resizable=yes,scrollbars=yes');
+    if (newWin) {
+      externalPendingWinRef.current = newWin;
+      setIsPendingWindowOpen(false);
+      renderPendingJobsInNewWindow(
+        newWin,
+        selectedDmaZone,
+        displayedPendingJobsInDma,
+        selectedWaysReport,
+        waysReportChoices,
+        teamNamesFromTable,
+        initialKeys,
+        defaultTeam
+      );
+    } else {
+      // กรณีเบราว์เซอร์บล็อกหน้าต่างใหม่ ให้เปิดหน้าต่างในแอปแทน
+      setIsPendingWindowOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    window.__onDmaPendingWaysFilterChange = (nextWay) => {
+      setSelectedWaysReport(nextWay);
+    };
+    window.__onDmaPendingTeamSelectionChange = (chosenTeam) => {
+      setBatchSelectedTeam(chosenTeam);
+    };
+    window.__onDmaPendingBatchSaveClick = (chosenTeam, keys) => {
+      handleSaveBatchTeamAndAction(chosenTeam, keys);
+    };
+    return () => {
+      delete window.__onDmaPendingWaysFilterChange;
+      delete window.__onDmaPendingTeamSelectionChange;
+      delete window.__onDmaPendingBatchSaveClick;
+    };
+  });
+
+  useEffect(() => {
+    if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
+      renderPendingJobsInNewWindow(
+        externalPendingWinRef.current,
+        selectedDmaZone,
+        displayedPendingJobsInDma,
+        selectedWaysReport,
+        waysReportChoices,
+        teamNamesFromTable,
+        selectedRowKeys,
+        batchSelectedTeam
+      );
+    }
+  }, [selectedWaysReport, displayedPendingJobsInDma, teamNamesFromTable, customTeamAssignments, actionDmaUpdatedKeys]);
+
   const getZonePressureBar = (zone) => {
     const realtimeVal = esp32PressuresByZone[zone.id];
     const parsed = parseFloat(realtimeVal);
     return !isNaN(parsed) && parsed > 0 ? parsed : zone.pressureBar;
+  };
+
+  const handleSelectDmaZone = (zone) => {
+    setSelectedDmaZone(zone);
+    setSelectedWaysReport('ALL');
+    setIsPendingWindowOpen(false);
+    setSaveSuccessMessage('');
   };
 
   const handleMapClick = (latlng) => {
@@ -660,6 +1377,7 @@ export default function DmaMapReport({ jobs: propJobs }) {
     const matchedZone = dmaZones.find(zone => isPointInPolygon(clickedPoint, zone.paths));
 
     if (matchedZone) {
+      setSelectedDmaZone(matchedZone);
       const zonePressure = getZonePressureBar(matchedZone);
       const jobsInZone = filteredCompletedJobs.filter(job => {
         const lat = parseFloat(job.Latitude || job.latitude);
@@ -749,7 +1467,10 @@ export default function DmaMapReport({ jobs: propJobs }) {
   const currentTile = getTileLayerConfig();
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 text-slate-800 font-sans">
+    <div
+      style={{ fontFamily: "'Sarabun', 'Noto Sans Thai', sans-serif" }}
+      className="max-w-7xl mx-auto px-4 py-6 space-y-6 text-slate-800"
+    >
       
       {/* 🌟 ส่วนหัวรายงานและตัวกรองช่วงเวลา */}
       <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
@@ -821,7 +1542,7 @@ export default function DmaMapReport({ jobs: propJobs }) {
           </div>
 
           <button
-            onClick={() => { fetchJobsFromSheet(); fetchDmaBoundaries(); }}
+            onClick={() => { fetchJobsFromSheet(); fetchDmaBoundaries(); fetchTeamsList(); }}
             disabled={loading || loadingDma}
             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center gap-2 shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
           >
@@ -830,6 +1551,189 @@ export default function DmaMapReport({ jobs: propJobs }) {
           </button>
         </div>
       </div>
+
+      {/* 📌 เมื่อคลิกเลือกพื้นที่ DMA ให้แสดงปุ่ม "แสดงจุดซ่อมที่ยังไม่ดำเนินการ" เพื่อเปิดหน้าต่างใหม่ */}
+      {selectedDmaZone && (
+        <div className="bg-white border border-blue-200 p-4 rounded-3xl shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="w-3.5 h-3.5 rounded-full shrink-0"
+              style={{ backgroundColor: selectedDmaZone.color }}
+            />
+            <div>
+              <p className="text-xs text-slate-500 font-medium">พื้นที่ DMA ที่เลือก</p>
+              <h3 className="text-sm font-bold text-slate-900">
+                {selectedDmaZone.name}{' '}
+                <span className="text-xs font-semibold text-rose-600">
+                  (จุดซ่อมที่ยังไม่ดำเนินการ {basePendingJobsInSelectedDma.length} จุด)
+                </span>
+              </h3>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleOpenPendingNewWindow}
+              className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-2 shadow-sm transition cursor-pointer"
+            >
+              <Wrench className="w-4 h-4" />
+              แสดงจุดซ่อมที่ยังไม่ดำเนินการ
+            </button>
+            <button
+              type="button"
+              onClick={() => { setSelectedDmaZone(null); setIsPendingWindowOpen(false); }}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <X className="w-4 h-4" /> ปิด
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 📋 Fallback กรณีเบราว์เซอร์บล็อกหน้าต่างใหม่ (Popup) */}
+      {isPendingWindowOpen && selectedDmaZone && (
+        <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-rose-600" />
+                จุดซ่อมที่ยังไม่ดำเนินการ — {selectedDmaZone.name} ({displayedPendingJobsInDma.length} จุด)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                เลือกทีมซ่อมใหม่แล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดตข้อมูลที่เลือกและตั้ง ActionDma = &quot;{selectedDmaZone.name}&quot;
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsPendingWindowOpen(false)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+            >
+              ปิด
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-700">เงื่อนไขการกรอง (ช่องทางรับแจ้ง):</label>
+              <select
+                value={selectedWaysReport}
+                onChange={(e) => setSelectedWaysReport(e.target.value)}
+                className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="ALL">ทั้งหมด ({basePendingJobsInSelectedDma.length})</option>
+                {waysReportChoices.map((wayVal) => (
+                  <option key={wayVal} value={wayVal}>{wayVal}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                <Users className="w-4 h-4 text-indigo-600" />
+                เลือกทีมซ่อมใหม่:
+              </label>
+              <select
+                value={batchSelectedTeam}
+                onChange={(e) => { setBatchSelectedTeam(e.target.value); setSaveSuccessMessage(''); }}
+                className="bg-indigo-50 border border-indigo-300 rounded-xl px-3 py-2 text-xs font-bold text-indigo-900 cursor-pointer"
+              >
+                <option value="">-- เลือกทีมซ่อมใหม่จากตาราง Teams --</option>
+                {teamNamesFromTable.map((teamName) => (
+                  <option key={teamName} value={teamName}>{teamName}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => handleSaveBatchTeamAndAction()}
+                disabled={isBatchSaving || !batchSelectedTeam || selectedRowKeys.length === 0}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                {isBatchSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
+              </button>
+              {saveSuccessMessage && (
+                <span className="text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-full">
+                  {saveSuccessMessage}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th className="p-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={
+                        displayedPendingJobsInDma.length > 0 &&
+                        displayedPendingJobsInDma.every((j, idx) =>
+                          selectedRowKeys.includes(getJobUniqueKey(j, idx))
+                        )
+                      }
+                      onChange={() => {
+                        const allKeys = displayedPendingJobsInDma.map((j, idx) => getJobUniqueKey(j, idx));
+                        const allSelected = allKeys.length > 0 && allKeys.every((k) => selectedRowKeys.includes(k));
+                        setSelectedRowKeys(allSelected ? [] : allKeys);
+                      }}
+                      className="w-4 h-4 cursor-pointer"
+                    />
+                  </th>
+                  <th className="p-3 font-bold">เลขที่รับแจ้ง</th>
+                  <th className="p-3 font-bold">วันเวลารับแจ้ง</th>
+                  <th className="p-3 font-bold">สถานที่ / รายละเอียด</th>
+                  <th className="p-3 font-bold">WaysReport</th>
+                  <th className="p-3 font-bold">ทีมซ่อมปัจจุบัน</th>
+                  <th className="p-3 font-bold text-center">ActionDma</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {displayedPendingJobsInDma.map((job, idx) => {
+                  const rowKey = getJobUniqueKey(job, idx);
+                  const isChecked = selectedRowKeys.includes(rowKey);
+                  const currentTech = getEffectiveTechnician(job, idx);
+                  const currentAction = getEffectiveActionDma(job, idx);
+                  const wayVal = getWaysReportValue(job) || '-';
+
+                  return (
+                    <tr key={rowKey} className="hover:bg-blue-50/40">
+                      <td className="p-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() =>
+                            setSelectedRowKeys((prev) =>
+                              prev.includes(rowKey) ? prev.filter((k) => k !== rowKey) : [...prev, rowKey]
+                            )
+                          }
+                          className="w-4 h-4 cursor-pointer"
+                        />
+                      </td>
+                      <td className="p-3 font-mono font-bold text-blue-700">{job.JobID || job.receivedNo || '-'}</td>
+                      <td className="p-3 text-slate-600">{formatThaiDateTime(job.Timestamp || job.timestamp)}</td>
+                      <td className="p-3 text-slate-800 font-medium">{job.Location || '-'}</td>
+                      <td className="p-3">{wayVal}</td>
+                      <td className="p-3 font-bold text-indigo-800">{currentTech}</td>
+                      <td className="p-3 text-center">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold text-[11px] border ${
+                          currentAction
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}>
+                          {currentAction && <FileCheck2 className="w-3.5 h-3.5" />}
+                          {currentAction || '-'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* 🗺️ แผนที่ Leaflet พร้อมแถบสลับโหมดแผนที่/สัญลักษณ์จุดซ่อมด้านบน และเมนูควบคุมป๊อบอัพลอยด้านขวา */}
       <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 space-y-3">
@@ -916,16 +1820,20 @@ export default function DmaMapReport({ jobs: propJobs }) {
                 const currentPressure = getZonePressureBar(zone);
                 const isRealtimeConnected = esp32PressuresByZone[zone.id] !== undefined && esp32PressuresByZone[zone.id] !== null;
                 const showFloating = isZoneFloatingVisible(zone.id);
+                const isSelectedZone = selectedDmaZone?.id === zone.id;
 
                 return (
                   <Polygon
                     key={zone.id}
                     positions={zone.paths}
+                    eventHandlers={{
+                      click: () => handleSelectDmaZone(zone)
+                    }}
                     pathOptions={{
                       color: zone.color,
                       fillColor: zone.color,
-                      fillOpacity: 0.15,
-                      weight: 2
+                      fillOpacity: isSelectedZone ? 0.3 : 0.15,
+                      weight: isSelectedZone ? 3.5 : 2
                     }}
                   >
                     {showFloating && (
@@ -955,9 +1863,9 @@ export default function DmaMapReport({ jobs: propJobs }) {
               {showCompletedMarkers && filteredCompletedJobs.map((job, idx) => {
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
-                const technicianName = job.Technician || job.technician || job.Team || '-';
+                const technicianName = getEffectiveTechnician(job, idx);
                 return (
-                  <Marker key={`done-${job.JobID || idx}`} position={[lat, lng]} icon={smallGreenDotIcon}>
+                  <Marker key={`done-${getJobUniqueKey(job, idx)}`} position={[lat, lng]} icon={smallGreenDotIcon}>
                     <Popup>
                       <div className="p-1 space-y-1 text-xs font-sans text-slate-800">
                         <div className="flex items-center justify-between gap-2 border-b pb-1">
@@ -990,9 +1898,9 @@ export default function DmaMapReport({ jobs: propJobs }) {
               {showPendingMarkers && filteredPendingJobs.map((job, idx) => {
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
-                const technicianName = job.Technician || job.technician || job.Team || '-';
+                const technicianName = getEffectiveTechnician(job, idx);
                 return (
-                  <Marker key={`pending-${job.JobID || idx}`} position={[lat, lng]} icon={smallRedDotIcon}>
+                  <Marker key={`pending-${getJobUniqueKey(job, idx)}`} position={[lat, lng]} icon={smallRedDotIcon}>
                     <Popup>
                       <div className="p-1 space-y-1 text-xs font-sans text-slate-800">
                         <div className="flex items-center justify-between gap-2 border-b pb-1">
@@ -1141,13 +2049,15 @@ export default function DmaMapReport({ jobs: propJobs }) {
                 filteredDmaZonesForMenu.map((zone) => {
                   const isShown = isZoneFloatingVisible(zone.id);
                   const currentPressure = getZonePressureBar(zone);
+                  const isSelected = selectedDmaZone?.id === zone.id;
                   return (
-                    <button
+                    <div
                       key={zone.id}
-                      type="button"
-                      onClick={() => toggleZoneFloating(zone.id)}
+                      onClick={() => handleSelectDmaZone(zone)}
                       className={`w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
-                        isShown
+                        isSelected
+                          ? 'bg-blue-50/70 border-blue-400 shadow-xs'
+                          : isShown
                           ? 'bg-white border-slate-200 shadow-2xs hover:border-blue-300'
                           : 'bg-slate-100/80 border-slate-200/70 opacity-75 hover:opacity-100'
                       }`}
@@ -1167,8 +2077,13 @@ export default function DmaMapReport({ jobs: propJobs }) {
                         </div>
                       </div>
 
-                      <span
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 ${
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleZoneFloating(zone.id);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer ${
                           isShown
                             ? 'bg-blue-600 text-white'
                             : 'bg-slate-200 text-slate-600'
@@ -1183,8 +2098,8 @@ export default function DmaMapReport({ jobs: propJobs }) {
                             <EyeOff className="w-3 h-3" /> ปิด
                           </>
                         )}
-                      </span>
-                    </button>
+                      </button>
+                    </div>
                   );
                 })
               )}
