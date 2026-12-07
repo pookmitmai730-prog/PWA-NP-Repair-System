@@ -60,6 +60,7 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
     complaintTopic: 'ท่อแตกรั่ว',
     customComplaintTopic: '',
     urgency: 'ปกติ',
+    waysReport: 'Smart 1662', // 📢 ช่องทางรับแจ้ง
     channel: 'รับแจ้งทางโทรศัพท์',
     status: 'PENDING'
   });
@@ -77,6 +78,7 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
 
     const message = `🚨 *รับแจ้งซ่อมใหม่ (ระบบ กปภ.)* 🚨\n\n` +
       `📌 *เลขที่รับแจ้ง:* \`${jobPayload.receivedNo}\`\n` +
+      (jobPayload.WaysReport ? `📢 *ช่องทางรับแจ้ง:* ${jobPayload.WaysReport}\n` : '') +
       `👤 *ผู้แจ้ง:* ${jobPayload.reporterName} (${displayPhone})\n` +
       `📍 *สถานที่:* ${jobPayload.location}\n` +
       `🔧 *ปัญหา:* ${jobPayload.complaintTopic}\n` +
@@ -164,18 +166,20 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
             }
           }
 
-          const rawOcrPhone = data.phone || data.complainantInfo || prev.phone;
-
-          setFormData(prev => ({
-            ...prev,
-            receivedNo: data.receivedNo || prev.receivedNo,
-            receivedAt: data.receivedAt ? data.receivedAt.replace(' ', 'T') : prev.receivedAt,
-            reporterName: data.reporterName || prev.reporterName,
-            phone: rawOcrPhone ? String(rawOcrPhone).replace(/^'/, '') : prev.phone,
-            location: data.location || prev.location,
-            complaintTopic: data.complaintTopic || prev.complaintTopic,
-            urgency: detectedUrgency,
-          }));
+          setFormData(prev => {
+            const rawOcrPhone = data.phone || data.complainantInfo || prev.phone;
+            return {
+              ...prev,
+              receivedNo: data.receivedNo || prev.receivedNo,
+              receivedAt: data.receivedAt ? data.receivedAt.replace(' ', 'T') : prev.receivedAt,
+              reporterName: data.reporterName || prev.reporterName,
+              phone: rawOcrPhone ? String(rawOcrPhone).replace(/^'/, '') : prev.phone,
+              location: data.location || prev.location,
+              complaintTopic: data.complaintTopic || prev.complaintTopic,
+              urgency: detectedUrgency,
+              waysReport: data.waysReport || data.WaysReport || prev.waysReport,
+            };
+          });
 
         } catch (err) {
           console.error('Vision API Error:', err);
@@ -233,6 +237,8 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
       receivedNo: manualReceivedNo,
       JobID: manualReceivedNo,
       id: manualReceivedNo,
+      WaysReport: formData.waysReport, // 📢 บันทึกคอลัมน์ WaysReport
+      waysReport: formData.waysReport,
       receivedAt: thaiDateTimeFormatted, 
       Timestamp: thaiDateTimeFormatted,
       timestamp: thaiDateTimeFormatted,
@@ -278,6 +284,7 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
       alert(
         `บันทึกใบแจ้งซ่อมลง Google Sheets สำเร็จ!\n\n` +
         `📌 เลขที่รับแจ้ง: ${manualReceivedNo}\n` +
+        `📢 ช่องทางรับแจ้ง: ${formData.waysReport}\n` +
         `📍 สถานที่: ${formData.location}\n\n` +
         `*** ระบบกำลังโหลดหน้าใหม่เพื่อซิงค์ข้อมูลล่าสุด... ***`
       );
@@ -382,6 +389,26 @@ export default function CreateJobModal({ isOpen, onClose, onJobCreated }) {
                   className="w-full bg-slate-50/80 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-sm" 
                 />
               </div>
+            </div>
+
+            {/* 📢 ลิสบอก หัวข้อ ช่องทางรับแจ้ง */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1">
+                <FileText className="w-3.5 h-3.5 text-slate-400" />
+                <span>ช่องทางรับแจ้ง</span>
+                <span className="text-rose-500">*</span>
+              </label>
+              <select
+                name="waysReport"
+                value={formData.waysReport}
+                onChange={handleChange}
+                required
+                className="w-full bg-slate-50/80 border border-slate-200 rounded-2xl px-3 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-sm cursor-pointer"
+              >
+                <option value="Smart 1662">Smart 1662</option>
+                <option value="พนักงานเดินสำรวจหาท่อแตก/รั่ว">พนักงานเดินสำรวจหาท่อแตก/รั่ว</option>
+                <option value="ALC">ALC</option>
+              </select>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
