@@ -23,6 +23,9 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
   // 🟠 State สำหรับเปิด Modal แสดงงานค้างซ่อมทั้งหมด
   const [isPendingModalOpen, setIsPendingModalOpen] = useState(false);
 
+  // 📊 State สำหรับเปิด Modal แสดงกราฟแท่งเปรียบเทียบ รับแจ้ง vs ดำเนินการซ่อม
+  const [isComparisonChartModalOpen, setIsComparisonChartModalOpen] = useState(false);
+
   const [jobToDelete, setJobToDelete] = useState(null);
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -174,6 +177,147 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
 
   const getDisplayReceivedNo = (job) => {
     return job.JobID || job.receivedNo || job.id || '-';
+  };
+
+  // 🔍 ตรวจสอบว่าวันที่ตรงตามเงื่อนไขที่เลือกหรือไม่
+  const matchesSelectedDateCondition = (targetDate) => {
+    if (!targetDate || isNaN(targetDate.getTime()) || targetDate.getTime() === 0) return false;
+    const now = new Date();
+    const targetDateStr = targetDate.toISOString().split('T')[0];
+
+    if (startDate || endDate) {
+      if (startDate && targetDateStr < startDate) return false;
+      if (endDate && targetDateStr > endDate) return false;
+      return true;
+    }
+
+    if (reportType === 'all') return true;
+    if (reportType === 'daily') return targetDateStr === todayStr;
+    if (reportType === 'weekly') {
+      const diffTime = Math.abs(now - targetDate);
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      return diffDays <= 7;
+    }
+    if (reportType === 'monthly') {
+      return targetDate.getMonth() === now.getMonth() && targetDate.getFullYear() === now.getFullYear();
+    }
+    if (reportType === 'yearly') {
+      return targetDate.getFullYear() === now.getFullYear();
+    }
+    return true;
+  };
+
+  // 🔍 ตรวจสอบคำค้นหาในช่อง Search
+  const matchesSearchTerm = (job) => {
+    if (!tableSearchTerm.trim()) return true;
+    const term = tableSearchTerm.trim().toLowerCase();
+    const matchNo = String(job.JobID || job.receivedNo || job.id || '').toLowerCase().includes(term);
+    const matchSmart = String(job.smart1662No || '').toLowerCase().includes(term);
+    const matchName = String(job.ReporterName || job.reporterName || '').toLowerCase().includes(term);
+    const matchPhone = String(job.Phone || job.phone || '').toLowerCase().includes(term);
+    const matchLocation = String(job.Location || job.location || '').toLowerCase().includes(term);
+    const matchTech = String(job.Technician || job.technician || '').toLowerCase().includes(term);
+    const matchPipe = String(job.PipeType || job.pipeType || '').toLowerCase().includes(term);
+    return matchNo || matchSmart || matchName || matchPhone || matchLocation || matchTech || matchPipe;
+  };
+
+  // 📊 คำนวณข้อมูลกราฟแท่งเปรียบเทียบ: "รับแจ้ง" vs "ดำเนินการซ่อม (แยกสีตามทีมซ่อมในแท่งเดียวกัน)"
+  const getComparisonChartData = () => {
+    if (!jobs) {
+      return { receivedCount: 0, repairedTotalCount: 0, teamSegments: [], conditionLabel: 'ทั้งหมด' };
+    }
+
+    let jobsArray = [];
+    if (Array.isArray(jobs)) {
+      jobsArray = jobs;
+    } else if (typeof jobs === 'object' && jobs !== null) {
+      jobsArray = Object.entries(jobs).map(([key, value]) => ({
+        sheetRowKey: key,
+        ...value
+      }));
+    }
+
+    // กำจัดรายการซ้ำตาม JobID / id
+    const uniqueMap = new Map();
+    jobsArray.forEach(job => {
+      const uniqueKey = job.JobID || job.receivedNo || job.id || JSON.stringify(job);
+      if (!uniqueMap.has(uniqueKey)) {
+        uniqueMap.set(uniqueKey, job);
+      }
+    });
+    const uniqueJobs = Array.from(uniqueMap.values());
+
+    // 1. ยอด "รับแจ้ง" ตามเงื่อนไขช่วงเวลา/วันที่ที่เลือก (อิงจากวันที่รับแจ้ง Timestamp)
+    const receivedJobs = uniqueJobs.filter(job => {
+      if (!matchesSearchTerm(job)) return false;
+      const rawReceivedAt = job.Timestamp || job.receivedAt || job.createdAt;
+      if (!startDate && !endDate && reportType === 'all') return true;
+      const receivedDate = parseJobDate(rawReceivedAt);
+      return matchesSelectedDateCondition(receivedDate);
+    });
+
+    // 2. ยอด "ดำเนินการซ่อม" ตามเงื่อนไขช่วงเวลา/วันที่ที่เลือก (อิงจากงานที่ซ่อมเสร็จ COMPLETED ตาม ClosedAt)
+    const repairedJobs = uniqueJobs.filter(job => {
+      if (!matchesSearchTerm(job)) return false;
+      const isCompleted = (job.Status === 'COMPLETED' || job.status === 'COMPLETED');
+      if (!isCompleted) return false;
+      const rawClosedAt = job.ClosedAt || job.closedAt;
+      if (!startDate && !endDate && reportType === 'all') return true;
+      const closedDate = parseJobDate(rawClosedAt);
+      return matchesSelectedDateCondition(closedDate);
+    });
+
+    // ชุดสีสำหรับแยกแต่ละทีมซ่อมในแท่งเดียวกัน
+    const teamColorPalette = [
+      { bg: 'bg-emerald-500', hex: '#10b981', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+      { bg: 'bg-indigo-500', hex: '#6366f1', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+      { bg: 'bg-amber-500', hex: '#f59e0b', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
+      { bg: 'bg-rose-500', hex: '#f43f5e', badge: 'bg-rose-50 text-rose-700 border-rose-200' },
+      { bg: 'bg-cyan-500', hex: '#06b6d4', badge: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+      { bg: 'bg-purple-500', hex: '#a855f7', badge: 'bg-purple-50 text-purple-700 border-purple-200' },
+      { bg: 'bg-teal-500', hex: '#14b8a6', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
+      { bg: 'bg-orange-500', hex: '#f97316', badge: 'bg-orange-50 text-orange-700 border-orange-200' },
+      { bg: 'bg-pink-500', hex: '#ec4899', badge: 'bg-pink-50 text-pink-700 border-pink-200' },
+      { bg: 'bg-lime-600', hex: '#65a30d', badge: 'bg-lime-50 text-lime-700 border-lime-200' }
+    ];
+
+    const teamCountsMap = repairedJobs.reduce((acc, job) => {
+      const rawTech = job.Technician || job.technician || 'ไม่ระบุทีม';
+      const formattedTeamName = formatContractorTeamLabel(rawTech, job);
+      acc[formattedTeamName] = (acc[formattedTeamName] || 0) + 1;
+      return acc;
+    }, {});
+
+    const teamSegments = Object.entries(teamCountsMap)
+      .sort((a, b) => b[1] - a[1])
+      .map(([teamName, count], index) => {
+        const colorObj = teamColorPalette[index % teamColorPalette.length];
+        return {
+          teamName,
+          count,
+          ...colorObj
+        };
+      });
+
+    let conditionLabel = 'ทั้งหมด';
+    if (startDate || endDate) {
+      conditionLabel = `ช่วงวันที่ ${startDate ? formatShortThaiDate(startDate) : 'เริ่มต้น'} ถึง ${endDate ? formatShortThaiDate(endDate) : 'ปัจจุบัน'}`;
+    } else if (reportType === 'daily') {
+      conditionLabel = `วันนี้ (${formatShortThaiDate(todayStr)})`;
+    } else if (reportType === 'weekly') {
+      conditionLabel = '7 วันที่แล้ว';
+    } else if (reportType === 'monthly') {
+      conditionLabel = 'เดือนนี้';
+    } else if (reportType === 'yearly') {
+      conditionLabel = 'ปีนี้';
+    }
+
+    return {
+      receivedCount: receivedJobs.length,
+      repairedTotalCount: repairedJobs.length,
+      teamSegments,
+      conditionLabel
+    };
   };
 
   const getFilteredJobs = () => {
@@ -575,6 +719,9 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     setSelectedJobForPrint(null);
   };
 
+  const comparisonChartData = getComparisonChartData();
+  const maxComparisonBarVal = Math.max(comparisonChartData.receivedCount, comparisonChartData.repairedTotalCount, 1);
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 text-slate-800 font-sans">
       
@@ -644,8 +791,8 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
             <Download className="w-4 h-4" /> Export CSV
           </button>
 
-          {/* ปุ่มเลือกช่วงเวลารวดเร็ว */}
-          <div className="bg-slate-100 p-1.5 rounded-2xl flex flex-wrap gap-1">
+          {/* ปุ่มเลือกช่วงเวลารวดเร็ว และปุ่มดูกราฟแท่งเปรียบเทียบ */}
+          <div className="bg-slate-100 p-1.5 rounded-2xl flex flex-wrap items-center gap-1">
             {[
               { id: 'all', label: 'ทั้งหมด' },
               { id: 'daily', label: 'ซ่อมเสร็จวันนี้' },
@@ -662,6 +809,15 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
                 {tab.label}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setIsComparisonChartModalOpen(true)}
+              className="px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm inline-flex items-center gap-1.5"
+              title="ดูกราฟแท่งเปรียบเทียบระหว่างรับแจ้งกับดำเนินการซ่อม"
+            >
+              <BarChart3 className="w-3.5 h-3.5" /> ดูกราฟแท่งเปรียบเทียบ
+            </button>
           </div>
 
         </div>
@@ -973,6 +1129,146 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
           </div>
         )}
       </div>
+
+      {/* 📊 MODAL แสดงกราฟแท่งเปรียบเทียบ รับแจ้ง vs ดำเนินการซ่อม (แยกสีตามทีมซ่อมในแท่งเดียวกัน) */}
+      {isComparisonChartModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 font-sans">
+          <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 bg-gradient-to-r from-blue-700 to-indigo-800 text-white flex justify-between items-center">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-white/15 rounded-xl">
+                  <BarChart3 className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm">กราฟแท่งเปรียบเทียบ: รับแจ้ง กับ ดำเนินการซ่อม</h3>
+                  <p className="text-[11px] text-blue-100 mt-0.5">เงื่อนไขที่เลือก: {comparisonChartData.conditionLabel}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsComparisonChartModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-6 bg-slate-50 flex-1">
+              {/* พื้นที่กราฟแท่งแนวตั้งเปรียบเทียบ */}
+              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-2xs">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-4 border-b border-slate-100">
+                  <span className="text-xs font-bold text-slate-700">
+                    เปรียบเทียบจำนวนงานรับแจ้ง และงานดำเนินการซ่อม (แยกสีตามทีมซ่อม)
+                  </span>
+                  <span className="text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1 rounded-full">
+                    {comparisonChartData.conditionLabel}
+                  </span>
+                </div>
+
+                {/* โซนแสดงแท่งกราฟ 2 แท่งหลัก */}
+                <div className="pt-10 pb-4 px-4 sm:px-12 grid grid-cols-2 gap-8 sm:gap-16 items-end min-h-[320px] border-b-2 border-slate-200">
+                  
+                  {/* แท่งที่ 1: รับแจ้ง */}
+                  <div className="flex flex-col items-center h-full justify-end">
+                    <div className="mb-2 text-center">
+                      <span className="inline-block bg-blue-600 text-white font-bold text-sm px-3 py-1 rounded-xl shadow-sm font-mono">
+                        {comparisonChartData.receivedCount} เคส
+                      </span>
+                    </div>
+                    <div className="w-24 sm:w-32 bg-slate-100 rounded-t-2xl flex flex-col justify-end overflow-hidden border border-slate-200/70" style={{ height: '210px' }}>
+                      <div
+                        className="w-full bg-gradient-to-t from-blue-600 to-sky-400 rounded-t-xl transition-all duration-500 flex items-center justify-center text-white font-bold text-xs shadow-inner"
+                        style={{
+                          height: comparisonChartData.receivedCount > 0
+                            ? `${Math.max((comparisonChartData.receivedCount / maxComparisonBarVal) * 100, 12)}%`
+                            : '0%'
+                        }}
+                      >
+                        {comparisonChartData.receivedCount > 0 ? comparisonChartData.receivedCount : ''}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* แท่งที่ 2: ดำเนินการซ่อม (Stacked Bar แยกสีตามแต่ละทีมซ่อมในแท่งเดียวกัน) */}
+                  <div className="flex flex-col items-center h-full justify-end">
+                    <div className="mb-2 text-center">
+                      <span className="inline-block bg-emerald-600 text-white font-bold text-sm px-3 py-1 rounded-xl shadow-sm font-mono">
+                        {comparisonChartData.repairedTotalCount} จุด
+                      </span>
+                    </div>
+                    <div className="w-24 sm:w-32 bg-slate-100 rounded-t-2xl flex flex-col justify-end overflow-hidden border border-slate-200/70" style={{ height: '210px' }}>
+                      {comparisonChartData.repairedTotalCount > 0 && (
+                        <div
+                          className="w-full flex flex-col-reverse rounded-t-xl overflow-hidden transition-all duration-500 shadow-inner"
+                          style={{
+                            height: `${Math.max((comparisonChartData.repairedTotalCount / maxComparisonBarVal) * 100, 12)}%`
+                          }}
+                        >
+                          {comparisonChartData.teamSegments.map((seg) => {
+                            const segPercent = (seg.count / comparisonChartData.repairedTotalCount) * 100;
+                            return (
+                              <div
+                                key={seg.teamName}
+                                className={`${seg.bg} w-full flex items-center justify-center text-white font-bold text-[11px] border-t border-white/30 first:border-t-0 transition-all duration-300`}
+                                style={{ height: `${segPercent}%`, minHeight: '18px' }}
+                                title={`${seg.teamName}: ${seg.count} จุด`}
+                              >
+                                {seg.count}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* ป้ายชื่อแกน X ใต้กราฟทั้งสองแท่ง */}
+                <div className="pt-3 px-4 sm:px-12 grid grid-cols-2 gap-8 sm:gap-16 text-center">
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-blue-700">รับแจ้ง</p>
+                    <p className="text-[11px] text-slate-500">รวม {comparisonChartData.receivedCount} รายการ</p>
+                  </div>
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-emerald-700">ดำเนินการซ่อม</p>
+                    <p className="text-[11px] text-slate-500">รวม {comparisonChartData.repairedTotalCount} จุด ({comparisonChartData.teamSegments.length} ทีม)</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* คำอธิบายสีแยกตามแต่ละทีมซ่อม (Legend) */}
+              <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-2xs space-y-3">
+                <h4 className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-indigo-600" />
+                  รายละเอียดสีและจำนวนผลงานแยกตามทีมซ่อม (ในแท่งดำเนินการซ่อม)
+                </h4>
+
+                {comparisonChartData.teamSegments.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-2">ยังไม่มีข้อมูลการดำเนินการซ่อมเสร็จสิ้นตามเงื่อนไขที่เลือก</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {comparisonChartData.teamSegments.map((seg) => (
+                      <div
+                        key={seg.teamName}
+                        className="bg-slate-50 border border-slate-200/80 p-3 rounded-2xl flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`w-3.5 h-3.5 rounded-md shrink-0 ${seg.bg} shadow-2xs`}></span>
+                          <span className="text-xs font-bold text-slate-700 truncate" title={seg.teamName}>
+                            {seg.teamName}
+                          </span>
+                        </div>
+                        <span className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border shrink-0 font-mono ${seg.badge}`}>
+                          {seg.count} จุด
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 🟠 MODAL แสดงงานค้างซ่อม / กำลังดำเนินการทั้งหมด */}
       {isPendingModalOpen && (
