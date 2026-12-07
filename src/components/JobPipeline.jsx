@@ -61,6 +61,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
   const [adminEditForm, setAdminEditForm] = useState({
     oldReceivedNo: '',
     receivedNo: '',
+    waysReport: 'Smart 1662', // 📢 ช่องทางรับแจ้ง
     reporterName: '',
     phone: '',
     location: '',
@@ -651,10 +652,12 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
     const rawPhone = job.phone || job.Phone || '';
     const currentReceivedNo = getDisplayReceivedNo(job);
     const existingOldJobId = getDisplayOldJobId(job);
+    const currentWaysReport = job.WaysReport || job.waysReport || 'Smart 1662';
     
     setAdminEditForm({
       oldReceivedNo: existingOldJobId || currentReceivedNo,
       receivedNo: currentReceivedNo,
+      waysReport: currentWaysReport, // 📢 โหลดค่าช่องทางรับแจ้งเดิม
       reporterName: job.reporterName || job.ReporterName || '',
       phone: rawPhone ? String(rawPhone).replace(/^'/, '') : '',
       location: job.location || job.Location || '',
@@ -700,6 +703,8 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
       OldJobID: finalOldJobId,
       JobID: cleanNewReceivedNo,
       receivedNo: cleanNewReceivedNo,
+      WaysReport: adminEditForm.waysReport, // 📢 บันทึกคอลัมน์ WaysReport
+      waysReport: adminEditForm.waysReport,
       timestamp: preservedTimestamp,
       Timestamp: preservedTimestamp,
       reporterName: adminEditForm.reporterName,
@@ -1549,6 +1554,20 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
                     className="w-full bg-slate-50/80 border border-slate-200 rounded-2xl px-4 py-3 text-xs font-mono font-bold text-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-sm"
                   />
                 </div>
+              </div>
+
+              {/* 📢 ลิสบอก หัวข้อ ช่องทางรับแจ้ง */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">ช่องทางรับแจ้ง <span className="text-rose-500">*</span></label>
+                <select
+                  value={adminEditForm.waysReport}
+                  onChange={(e) => setAdminEditForm(prev => ({ ...prev, waysReport: e.target.value }))}
+                  className="w-full bg-slate-50/80 border border-slate-200 rounded-2xl px-3 py-3 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-sm cursor-pointer"
+                >
+                  <option value="Smart 1662">Smart 1662</option>
+                  <option value="พนักงานเดินสำรวจหาท่อแตก/รั่ว">พนักงานเดินสำรวจหาท่อแตก/รั่ว</option>
+                  <option value="ALC">ALC</option>
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
