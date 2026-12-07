@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Truck, MapPin, Camera, CheckCircle2, Wrench, Send, Phone, User, LogOut, Lock, Navigation, AlertTriangle, PlusCircle, X, Edit3, Search, Loader2, Plus, Image as ImageIcon, Save, RotateCcw, ExternalLink } from 'lucide-react';
+import { Truck, MapPin, Camera, CheckCircle2, Wrench, Send, Phone, User, LogOut, Lock, Navigation, AlertTriangle, PlusCircle, X, Edit3, Search, Loader2, Plus, Image as ImageIcon, Save, RotateCcw, ExternalLink, Clock, Calendar } from 'lucide-react';
 import { compressImage } from '../utils/imageCompressor';
 
 // 🌐 URL ของ Google Apps Script Web App
@@ -16,9 +16,32 @@ const DEFAULT_EQUIPMENT_LIST = [
   { id: 'EQ-007', name: 'หน้าจานเหล็ก 110 มม.', unit: 'ชุด' },
 ];
 
+const THAI_MONTHS = {
+  'มกราคม': 0, 'ม.ค.': 0, 'มค': 0,
+  'กุมภาพันธ์': 1, 'ก.พ.': 1, 'กพ': 1,
+  'มีนาคม': 2, 'มี.ค.': 2, 'มีค': 2,
+  'เมษายน': 3, 'เม.ย.': 3, 'เมย': 3,
+  'พฤษภาคม': 4, 'พ.ค.': 4, 'พค': 4,
+  'มิถุนายน': 5, 'มิ.ย.': 5, 'มิย': 5,
+  'กรกฎาคม': 6, 'ก.ค.': 6, 'กค': 6,
+  'สิงหาคม': 7, 'ส.ค.': 7, 'สค': 7,
+  'กันยายน': 8, 'ก.ย.': 8, 'กย': 8,
+  'ตุลาคม': 9, 'ต.ค.': 9, 'ตค': 9,
+  'พฤศจิกายน': 10, 'พ.ย.': 10, 'พย': 10,
+  'ธันวาคม': 11, 'ธ.ค.': 11, 'ธค': 11,
+};
+
+const THAI_FULL_MONTHS = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+];
+
 export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLogout, onJobCreated }) {
   const [currentTeam, setCurrentTeam] = useState(localStorage.getItem('pwa_worker_team') || '');
   const [selectedJob, setSelectedJob] = useState(null);
+  const [activeTab, setActiveTab] = useState('assigned'); // 'assigned' | 'dma'
+  // เก็บเวลาที่เปิดใช้งานหน้านี้จากอุปกรณ์ (มือถือ/คอมพิวเตอร์)
+  const [pageOpenedAtMs] = useState(() => new Date().getTime());
   
   const [isAdHocModalOpen, setIsAdHocModalOpen] = useState(false);
   const [completedSearchTerm, setCompletedSearchTerm] = useState('');
@@ -45,6 +68,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
   const [searchTerm, setSearchTerm] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [selectedEquipmentItem, setSelectedEquipmentItem] = useState(null);
+  const [equipmentUnitInput, setEquipmentUnitInput] = useState('');
   const [equipmentQuantity, setEquipmentQuantity] = useState(1);
   const [selectedEquipmentList, setSelectedEquipmentList] = useState([]);
   const [notes, setNotes] = useState('');
@@ -215,6 +239,14 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
   const handleSearchEquipmentChange = (e) => {
     const value = e.target.value;
     setSearchTerm(value);
+    if (selectedEquipmentItem) {
+      const matchedName = String(
+        selectedEquipmentItem.name || selectedEquipmentItem.itemName || selectedEquipmentItem.อุปกรณ์ || ''
+      ).trim();
+      if (value.trim() !== matchedName) {
+        setSelectedEquipmentItem(null);
+      }
+    }
     
     if (!value || !value.trim()) {
       setSuggestions([]);
@@ -241,8 +273,10 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
 
   const handleSelectEquipmentSuggestion = (item) => {
     const itemName = item.name || item.itemName || item.อุปกรณ์ || '';
+    const itemUnit = item.unit || item.หน่วยนับ || item.หน่วย || '';
     setSelectedEquipmentItem(item);
     setSearchTerm(itemName);
+    setEquipmentUnitInput(itemUnit);
     setSuggestions([]);
   };
 
@@ -252,13 +286,11 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       return;
     }
 
-    const itemName = selectedEquipmentItem 
-      ? (selectedEquipmentItem.name || selectedEquipmentItem.itemName || selectedEquipmentItem.อุปกรณ์) 
-      : searchTerm.trim();
-    
-    const itemUnit = selectedEquipmentItem 
-      ? (selectedEquipmentItem.unit || selectedEquipmentItem.หน่วยนับ || selectedEquipmentItem.หน่วย || 'หน่วย') 
+    const itemName = searchTerm.trim();
+    const fallbackUnit = selectedEquipmentItem
+      ? (selectedEquipmentItem.unit || selectedEquipmentItem.หน่วยนับ || selectedEquipmentItem.หน่วย || 'หน่วย')
       : 'หน่วย';
+    const itemUnit = (equipmentUnitInput || '').trim() || fallbackUnit;
 
     const newItem = {
       id: Date.now(),
@@ -275,6 +307,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
 
     setSearchTerm('');
     setSelectedEquipmentItem(null);
+    setEquipmentUnitInput('');
     setEquipmentQuantity(1);
     setSuggestions([]);
   };
@@ -300,6 +333,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       setIsSurfaceRestored(false);
       setSelectedEquipmentList([]);
       setSearchTerm('');
+      setEquipmentUnitInput('');
       setNotes('น้ำไหลปกติแล้ว ไม่ได้ใช้อุปกรณ์');
     } else {
       setNotes('');
@@ -312,6 +346,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       setIsNoEquipmentUsed(false);
       setSelectedEquipmentList([]);
       setSearchTerm('');
+      setEquipmentUnitInput('');
       setNotes('ซ่อมคืนผิวหลังซ่อมท่อเรียบร้อยแล้ว');
     } else {
       setNotes('');
@@ -330,6 +365,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     localStorage.removeItem('pwa_worker_phone');
     setSelectedJob(null);
     setEditingPhotoJob(null);
+    setActiveTab('assigned');
     if (onLogout) {
       onLogout();
     }
@@ -366,48 +402,308 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
   };
 
   const getUrgencyWeight = (urgency) => {
-    switch (urgency) {
-      case 'ด่วนมาก': return 3;
-      case 'ด่วน': return 2;
-      case 'ปกติ': 
-      default: return 1;
+    const u = String(urgency || '').trim();
+    if (u === 'ด่วนมาก') return 3;
+    if (u === 'ด่วน') return 2;
+    return 1;
+  };
+
+  // ดึงค่าวันที่รับแจ้งดิบจากฟิลด์ที่เป็นไปได้ทั้งหมด
+  const getRawReceivedDate = (job) => {
+    return (
+      job?.receivedAt ||
+      job?.ReceivedAt ||
+      job?.Timestamp ||
+      job?.timestamp ||
+      job?.createdAt ||
+      job?.CreatedAt ||
+      job?.reportDate ||
+      job?.ReportDate ||
+      ''
+    );
+  };
+
+  const parseReceivedTimestamp = (job) => {
+    const raw = getRawReceivedDate(job);
+    if (!raw || raw === '-') return 0;
+
+    if (raw instanceof Date) {
+      const t = raw.getTime();
+      return isNaN(t) ? 0 : t;
     }
+
+    const str = String(raw).trim();
+    if (!str) return 0;
+
+    // 1) รูปแบบภาษาไทย เช่น "2 พฤศจิกายน 2569 เวลา 08.51 น." หรือ "2 พ.ย. 2569 08:51"
+    const thaiMatch = str.match(/(\d{1,2})\s+([ก-์\.]+)\s+(\d{4})(?:\s*(?:เวลา)?\s*(\d{1,2})[:\.](\d{2})(?:[:\.](\d{2}))?)?/);
+    if (thaiMatch) {
+      const day = parseInt(thaiMatch[1], 10);
+      const monthName = thaiMatch[2].trim();
+      const monthIndex = THAI_MONTHS[monthName];
+      let year = parseInt(thaiMatch[3], 10);
+      if (year > 2400) year -= 543;
+      const hours = thaiMatch[4] ? parseInt(thaiMatch[4], 10) : 0;
+      const minutes = thaiMatch[5] ? parseInt(thaiMatch[5], 10) : 0;
+      const seconds = thaiMatch[6] ? parseInt(thaiMatch[6], 10) : 0;
+
+      if (monthIndex !== undefined && !isNaN(day) && !isNaN(year)) {
+        const d = new Date(year, monthIndex, day, hours, minutes, seconds);
+        if (!isNaN(d.getTime())) return d.getTime();
+      }
+    }
+
+    // 2) รูปแบบ DD/MM/YYYY หรือ DD/MM/YYYY HH:mm:ss
+    if (str.includes('/') && !str.includes('T')) {
+      const [datePart, timePart] = str.split(/\s+/);
+      const parts = datePart.split('/');
+      if (parts.length === 3) {
+        let day = parseInt(parts[0], 10);
+        let month = parseInt(parts[1], 10);
+        let year = parseInt(parts[2], 10);
+        if (year > 2400) year -= 543;
+        if (month > 12 && day <= 12) {
+          const tmp = day;
+          day = month;
+          month = tmp;
+        }
+        const mm = String(month).padStart(2, '0');
+        const dd = String(day).padStart(2, '0');
+        const timeStr = timePart ? timePart.replace(/\./g, ':') : '00:00:00';
+        const parsed = new Date(`${year}-${mm}-${dd}T${timeStr}`).getTime();
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+
+    // 3) รูปแบบ YYYY-MM-DDTHH:mm:ss.sssZ หรือ YYYY-MM-DD HH:mm
+    const ymdMatch = str.match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (ymdMatch) {
+      let year = parseInt(ymdMatch[1], 10);
+      if (year < 1000) {
+        year = 2500 + year;
+      }
+      if (year > 2400) {
+        year -= 543;
+      }
+
+      const mm = String(parseInt(ymdMatch[2], 10)).padStart(2, '0');
+      const dd = String(parseInt(ymdMatch[3], 10)).padStart(2, '0');
+      const rawTime = ymdMatch[4] || '00:00:00';
+      const timeWithoutMs = rawTime.split('.')[0];
+      const normalizedTime = timeWithoutMs.length === 5 ? `${timeWithoutMs}:00` : timeWithoutMs;
+      const tzSuffix = ymdMatch[5] ? ymdMatch[5].toUpperCase() : '';
+
+      const isoCandidate = `${String(year).padStart(4, '0')}-${mm}-${dd}T${normalizedTime}${tzSuffix}`;
+      const parsed = new Date(isoCandidate).getTime();
+      if (!isNaN(parsed)) return parsed;
+    }
+
+    const ts = new Date(str).getTime();
+    return isNaN(ts) ? 0 : ts;
+  };
+
+  // แปลงวันที่รับแจ้งเป็นรูปแบบภาษาไทย (พ.ศ.)
+  const formatReceivedDateDisplay = (job) => {
+    const raw = getRawReceivedDate(job);
+    if (!raw || String(raw).trim() === '' || String(raw).trim() === '-') {
+      return 'ไม่ระบุวันที่รับแจ้ง';
+    }
+
+    const str = String(raw).trim();
+    const ts = parseReceivedTimestamp(job);
+
+    if (ts > 0) {
+      const hasTime =
+        /(?:\d{1,2}[:\.]\d{2})/.test(str) ||
+        str.includes('T') ||
+        str.includes('เวลา');
+
+      // ปรับชดเชยเวลาโซนไทย (+07:00) เมื่อเป็น ISO string ที่มี Z หรือ offset
+      const isIsoWithZone = /T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
+      const displayDate = isIsoWithZone ? new Date(ts + 7 * 60 * 60 * 1000) : new Date(ts);
+
+      const day = isIsoWithZone ? displayDate.getUTCDate() : displayDate.getDate();
+      const monthIdx = isIsoWithZone ? displayDate.getUTCMonth() : displayDate.getMonth();
+      const ceYear = isIsoWithZone ? displayDate.getUTCFullYear() : displayDate.getFullYear();
+      const thaiYear = ceYear + 543;
+      const monthName = THAI_FULL_MONTHS[monthIdx] || '';
+
+      if (hasTime) {
+        const hh = String(isIsoWithZone ? displayDate.getUTCHours() : displayDate.getHours()).padStart(2, '0');
+        const mm = String(isIsoWithZone ? displayDate.getUTCMinutes() : displayDate.getMinutes()).padStart(2, '0');
+        return `${day} ${monthName} ${thaiYear} เวลา ${hh}.${mm} น.`;
+      }
+      return `${day} ${monthName} ${thaiYear}`;
+    }
+
+    return str;
+  };
+
+  // คำนวณจำนวนวัน: เอาวันที่ที่เปิดใช้งานหน้านี้จากอุปกรณ์ (pageOpenedAtMs) ลบ ด้วยวันที่แจ้ง
+  const getReceivedDurationInfo = (job) => {
+    const receivedMs = parseReceivedTimestamp(job);
+    if (!receivedMs || receivedMs <= 0) {
+      return { days: 0, label: 'รับแจ้งมาแล้ว 0 วัน' };
+    }
+
+    const deviceNowMs = pageOpenedAtMs || new Date().getTime();
+    const diffMs = Math.max(0, deviceNowMs - receivedMs);
+    const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+    return {
+      days,
+      label: `รับแจ้งมาแล้ว ${days} วัน`
+    };
+  };
+
+  // เรียงลำดับจากระดับความเร่งด่วนก่อน แล้วตามวันเวลารับแจ้งก่อน (เก่า -> ใหม่)
+  const sortJobsByUrgencyAndReceivedTime = (a, b) => {
+    const urgencyA = a?.Notes || a?.notes || a?.urgency || a?.Urgency || 'ปกติ';
+    const urgencyB = b?.Notes || b?.notes || b?.urgency || b?.Urgency || 'ปกติ';
+    const weightA = getUrgencyWeight(urgencyA);
+    const weightB = getUrgencyWeight(urgencyB);
+    if (weightA !== weightB) return weightB - weightA;
+
+    const timeA = parseReceivedTimestamp(a);
+    const timeB = parseReceivedTimestamp(b);
+    return timeA - timeB;
+  };
+
+  // ดึงค่าคอลัมน์ Status แบบตรงตัว
+  const getRawStatusValue = (job) => {
+    if (!job || typeof job !== 'object') return '';
+    if (job.Status !== undefined && job.Status !== null) return String(job.Status).trim();
+    if (job.status !== undefined && job.status !== null) return String(job.status).trim();
+    const matchedKey = Object.keys(job).find(k => k.toLowerCase().trim() === 'status');
+    return matchedKey ? String(job[matchedKey] ?? '').trim() : '';
+  };
+
+  // ตรวจสอบว่าคอลัมน์ Status เป็น Complete หรือไม่
+  const isStatusComplete = (job) => {
+    const rawStatus = getRawStatusValue(job).toLowerCase();
+    return rawStatus === 'complete' || rawStatus === 'completed';
+  };
+
+  // ดึงค่าคอลัมน์ ActionDma ว่ามีชื่อ DMA ในฟิลด์นี้หรือไม่
+  const getActionDmaValue = (job) => {
+    if (!job || typeof job !== 'object') return '';
+    const candidateKeys = ['ActionDma', 'actionDma', 'actionDMA', 'ACTIONDMA', 'action_dma', 'Action_Dma', 'dma', 'DMA'];
+    let val = '';
+
+    for (const key of candidateKeys) {
+      if (job[key] !== undefined && job[key] !== null) {
+        val = job[key];
+        break;
+      }
+    }
+
+    if (val === '') {
+      const matchedKey = Object.keys(job).find(k => k.toLowerCase().replace(/[\s_-]/g, '') === 'actiondma');
+      if (matchedKey) {
+        val = job[matchedKey];
+      }
+    }
+
+    const str = String(val ?? '').trim();
+    if (!str || str === '-' || str.toLowerCase() === 'null' || str.toLowerCase() === 'undefined') {
+      return '';
+    }
+    return str;
+  };
+
+  // ตัดเบอร์โทรต่อท้ายออกจากชื่อทีมซ่อมเพื่อเปรียบเทียบเฉพาะชื่อทีม
+  const stripTeamPhoneSuffix = (rawName) => {
+    let text = String(rawName || '').trim();
+    if (!text) return '';
+
+    text = text.replace(/[\(\[（【]\s*(?:โทร\.?|เบอร์โทร|เบอร์|tel\.?|phone)?\s*[:\-]?\s*[0-9\-\s]{6,}\s*[\)\]）】]$/i, '');
+    text = text.replace(/(?:\s+|[\-\–—\/|:,]+)\s*(?:โทร\.?|เบอร์โทร|เบอร์|tel\.?|phone)?\s*[:\-]?\s*0[0-9\-\s]{7,}$/i, '');
+    text = text.replace(/\s+[0-9\-]{8,}$/, '');
+
+    return text.replace(/\s+/g, ' ').trim().toLowerCase();
+  };
+
+  // เรียงตามชื่อ DMA เดียวกันก่อน ค่อยแสดงข้อมูล DMA อื่น
+  const sortDmaJobsByNameGroup = (a, b) => {
+    const dmaA = getActionDmaValue(a);
+    const dmaB = getActionDmaValue(b);
+    const dmaCompare = dmaA.localeCompare(dmaB, 'th', { sensitivity: 'base' });
+    if (dmaCompare !== 0) return dmaCompare;
+    return sortJobsByUrgencyAndReceivedTime(a, b);
   };
 
   const normalizeStatus = (status) => {
     if (!status) return 'PENDING';
-    const s = String(status).trim();
+    const s = String(status).trim().toUpperCase();
     if (s === 'รอดำเนินการ' || s === 'PENDING') return 'PENDING';
     if (s === 'มอบหมายช่างแล้ว' || s === 'DISPATCHED') return 'DISPATCHED';
     if (s === 'กำลังดำเนินการซ่อม' || s === 'IN_PROGRESS') return 'IN_PROGRESS';
     if (s === 'ซ่อมไม่สำเร็จ' || s === 'UNREPAIRABLE') return 'UNREPAIRABLE';
-    if (s === 'ซ่อมเสร็จสิ้น (ปิดงาน)' || s === 'COMPLETED') return 'COMPLETED';
+    if (s === 'ซ่อมเสร็จสิ้น (ปิดงาน)' || s === 'ปิดงานแล้ว' || s === 'COMPLETED' || s === 'COMPLETE' || s === 'CLOSED') return 'COMPLETED';
     return s;
+  };
+
+  // ตรวจสอบว่าใบงานถูกปิดงาน/ซ่อมเสร็จแล้วหรือไม่
+  const isJobClosedOrCompleted = (job) => {
+    if (!job) return true;
+    const normStatus = normalizeStatus(job.status || job.Status);
+    if (normStatus === 'COMPLETED' || normStatus === 'CLOSED') return true;
+    const closedTime = String(job.closedAt || job.ClosedAt || job.completedAt || '').trim();
+    if (closedTime && closedTime !== '-' && closedTime.toLowerCase() !== 'null') {
+      return true;
+    }
+    return false;
+  };
+
+  const isTeamMatch = (rawAssignee, teamName) => {
+    const assignee = String(rawAssignee || '').trim().toLowerCase();
+    const myTeam = String(teamName || '').trim().toLowerCase();
+    if (!myTeam) return true;
+    if (!assignee) return false;
+    return assignee === myTeam || assignee.includes(myTeam) || myTeam.includes(assignee);
+  };
+
+  // เทียบชื่อทีมซ่อมเฉพาะชื่อทีม โดยไม่สนใจเบอร์โทรต่อท้าย
+  const isDmaTeamMatch = (rawAssignee, teamName) => {
+    const myTeamClean = stripTeamPhoneSuffix(teamName);
+    if (!myTeamClean) return true;
+
+    const assigneeClean = stripTeamPhoneSuffix(rawAssignee);
+    if (!assigneeClean) return false;
+
+    return assigneeClean === myTeamClean;
   };
 
   const activeJobs = (jobs || [])
     .filter(j => {
-      if (!j) return false;
-      const jobTech = String(j.technician || j.Technician || j.techName || '').trim().toLowerCase();
-      const myTeam = String(currentTeam || '').trim().toLowerCase();
-      
-      const isMyTeam = !myTeam || jobTech.includes(myTeam) || myTeam.includes(jobTech);
+      if (!j || isJobClosedOrCompleted(j)) return false;
+      const jobTech = j.technician || j.Technician || j.techName || '';
+      const isMyTeam = isTeamMatch(jobTech, currentTeam);
       
       const currentNormStatus = normalizeStatus(j.status || j.Status);
       const isValidStatus = ['PENDING', 'DISPATCHED', 'IN_PROGRESS', 'UNREPAIRABLE'].includes(currentNormStatus);
       return isMyTeam && isValidStatus;
     })
-    .sort((a, b) => {
-      const urgencyA = a.Notes || a.notes || a.urgency || a.Urgency || 'ปกติ';
-      const urgencyB = b.Notes || b.notes || b.urgency || b.Urgency || 'ปกติ';
-      const weightA = getUrgencyWeight(urgencyA);
-      const weightB = getUrgencyWeight(urgencyB);
-      if (weightA !== weightB) return weightB - weightA;
+    .sort(sortJobsByUrgencyAndReceivedTime);
 
-      const timeA = new Date(a.receivedAt || a.Timestamp || a.createdAt || 0).getTime();
-      const timeB = new Date(b.receivedAt || b.Timestamp || b.createdAt || 0).getTime();
-      return timeA - timeB;
-    });
+  // เงื่อนไขจุดซ่อมท่อ DMA:
+  // 1) คอลัมน์ Status ต้องไม่ใช่ Complete
+  // 2) ActionDma มีชื่อ DMA ในฟิลด์
+  // 3) ชื่อทีมซ่อมตรงกับที่เลือกเปิดหน้านี้ โดยไม่ต้องสนใจเบอร์โทรต่อท้ายทีมซ่อม
+  const dmaAssignedJobs = (jobs || [])
+    .filter(j => {
+      if (!j) return false;
+      if (isStatusComplete(j)) return false;
+
+      const actionDmaVal = getActionDmaValue(j);
+      if (!actionDmaVal) return false;
+
+      const jobTech = j.technician || j.Technician || j.techName || '';
+      return isDmaTeamMatch(jobTech, currentTeam);
+    })
+    .sort(sortDmaJobsByNameGroup);
+
+  const displayedJobsInCurrentTab = activeTab === 'dma' ? dmaAssignedJobs : activeJobs;
 
   const myCompletedJobs = (jobs || []).filter(j => {
     if (!j) return false;
@@ -416,7 +712,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     const isMyTeam = !myTeam || jobTech.includes(myTeam) || myTeam.includes(jobTech);
     
     const currentNormStatus = normalizeStatus(j.status || j.Status);
-    const isClosed = ['COMPLETED', 'CLOSED', 'UNREPAIRABLE'].includes(currentNormStatus);
+    const isClosed = ['COMPLETED', 'CLOSED', 'UNREPAIRABLE'].includes(currentNormStatus) || isJobClosedOrCompleted(j);
     
     if (!isMyTeam || !isClosed) return false;
 
@@ -450,6 +746,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     setNotes(existingEquipment);
     setSelectedEquipmentList([]);
     setSearchTerm('');
+    setEquipmentUnitInput('');
   };
 
   // แก้ไขใบงานที่ปิดไปแล้ว: ไม่ส่งแจ้งเตือนเข้า Telegram ซ้ำ
@@ -605,6 +902,16 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     );
   };
 
+  // บังคับให้ Google Sheets เก็บเบอร์โทรเป็นข้อความและคงเลข 0 ด้านหน้าไว้
+  const formatPhoneForSheet = (rawPhone) => {
+    const cleaned = String(rawPhone || '').trim();
+    if (!cleaned || cleaned === '-') return '-';
+    if (/^0\d+$/.test(cleaned)) {
+      return `'${cleaned}`;
+    }
+    return cleaned;
+  };
+
   const handleSaveAdHocJob = async (e) => {
     e.preventDefault();
     if (!adHocData.location.trim()) {
@@ -620,6 +927,9 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       ? (adHocData.customComplaintTopic.trim() || 'อื่นๆ') 
       : adHocData.complaintTopicType;
 
+    const cleanPhone = adHocData.phone.trim() || '-';
+    const sheetPhone = formatPhoneForSheet(cleanPhone);
+
     const newAdHocJob = {
       id: 'JOB-' + Date.now().toString().slice(-6),
       JobID: adHocData.receivedNo,
@@ -628,7 +938,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       Timestamp: currentDateTime,
       channel: 'พบเหตุหน้างาน/แจ้งฉุกเฉิน',
       complaintType: finalComplaintTopic,
-      complainantInfo: adHocData.phone || '-',
+      complainantInfo: cleanPhone,
       complaintTopic: finalComplaintTopic,
       IssueType: finalComplaintTopic,
       details: 'เปิดใบงานด่วนโดยช่างภาคสนามระหว่างปฏิบัติงาน',
@@ -637,8 +947,8 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       Location: adHocData.location,
       reporterName: adHocData.reporterName.trim() || 'ไม่ระบุชื่อ',
       ReporterName: adHocData.reporterName.trim() || 'ไม่ระบุชื่อ',
-      phone: adHocData.phone.trim() || '-',
-      Phone: adHocData.phone.trim() || '-',
+      phone: cleanPhone,
+      Phone: cleanPhone,
       receiverName: currentTeam + ' (ภาคสนาม)',
       status: 'IN_PROGRESS',
       Status: 'IN_PROGRESS',
@@ -660,8 +970,9 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
           Timestamp: newAdHocJob.receivedAt,
           reporterName: newAdHocJob.reporterName,
           ReporterName: newAdHocJob.reporterName,
-          phone: newAdHocJob.phone,
-          Phone: newAdHocJob.phone,
+          phone: sheetPhone,
+          Phone: sheetPhone,
+          complainantInfo: sheetPhone,
           location: newAdHocJob.location,
           Location: newAdHocJob.location,
           issueType: newAdHocJob.complaintTopic,
@@ -754,8 +1065,8 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
         Timestamp: selectedJob.receivedAt || selectedJob.Timestamp || currentDateTime,
         reporterName: selectedJob.reporterName || selectedJob.ReporterName || 'ไม่ระบุชื่อ',
         ReporterName: selectedJob.reporterName || selectedJob.ReporterName || 'ไม่ระบุชื่อ',
-        phone: selectedJob.phone || selectedJob.Phone || '-',
-        Phone: selectedJob.phone || selectedJob.Phone || '-',
+        phone: formatPhoneForSheet(selectedJob.phone || selectedJob.Phone || '-'),
+        Phone: formatPhoneForSheet(selectedJob.phone || selectedJob.Phone || '-'),
         location: selectedJob.location || selectedJob.Location || '-',
         Location: selectedJob.location || selectedJob.Location || '-',
         issueType: selectedJob.complaintTopic || selectedJob.IssueType || 'ท่อแตกรั่ว',
@@ -808,6 +1119,8 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
 
       const finalUpdatedData = {
         ...jobDataPayload.jobData,
+        phone: selectedJob.phone || selectedJob.Phone || '-',
+        Phone: selectedJob.phone || selectedJob.Phone || '-',
         beforeImg: result.beforeImgUrl ? parseImages(result.beforeImgUrl) : cleanBeforeImg,
         inProgImg: result.inProgImgUrl ? parseImages(result.inProgImgUrl) : cleanInProgImg,
         afterImg: result.afterImgUrl ? parseImages(result.afterImgUrl) : cleanAfterImg
@@ -828,6 +1141,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       setImages({ before: [], inProgress: [], after: [] });
       setNotes('');
       setSelectedEquipmentList([]);
+      setEquipmentUnitInput('');
       setIsUnrepairable(false);
       setIsNoEquipmentUsed(false);
       setIsSurfaceRestored(false);
@@ -953,28 +1267,54 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
         {!selectedJob && !editingPhotoJob ? (
           <div className="space-y-6">
             <div className="space-y-3">
-              <div className="flex justify-between items-center">
-                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              {/* แทบรายการงานซ่อมค้างรับผิดชอบ + แทบจุดซ่อมท่อ DMA */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('assigned')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeTab === 'assigned'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
                   รายการงานซ่อมค้างรับผิดชอบ ({activeJobs.length} งาน)
-                </h3>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('dma')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeTab === 'dma'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  จุดซ่อมท่อ DMA ({dmaAssignedJobs.length} งาน)
+                </button>
               </div>
 
-              {activeJobs.length === 0 ? (
+              {displayedJobsInCurrentTab.length === 0 ? (
                 <div className="bg-white p-6 rounded-2xl text-center space-y-2 border border-slate-200">
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
-                  <p className="text-sm font-bold text-slate-700">ไม่มีงานค้างรับผิดชอบ</p>
+                  <p className="text-sm font-bold text-slate-700">
+                    {activeTab === 'dma' ? 'ไม่มีใบงานที่มีข้อมูลในคอลัมน์ ActionDma ของทีมนี้' : 'ไม่มีงานค้างรับผิดชอบ'}
+                  </p>
                   <p className="text-xs text-slate-400">หากพบท่อแตกระหว่างทาง สามารถกดปุ่ม "เปิดใบงานด่วน" ด้านบนได้ทันที</p>
                 </div>
               ) : (
-                activeJobs.map((job, index) => {
+                displayedJobsInCurrentTab.map((job, index) => {
                   const currentUrgency = job.Notes || job.notes || job.urgency || job.Urgency || 'ปกติ';
                   const jobNo = job.receivedNo || job.JobID || job.id || `JOB-${index}`;
                   const reporter = job.reporterName || job.ReporterName || 'ไม่ระบุชื่อ';
                   const phoneNum = job.phone || job.Phone || '-';
                   const locationText = job.location || job.Location || 'ไม่ระบุสถานที่';
                   const topicText = job.complaintTopic || job.IssueType || job.issueType || 'ท่อแตกรั่ว';
-                  const uniqueJobKey = job.id || job.JobID || job.receivedNo || `worker-job-${index}`;
+                  const actionDmaName = getActionDmaValue(job);
+                  const jobTechDisplay = String(job.technician || job.Technician || job.techName || '-').trim();
+                  const uniqueJobKey = `${activeTab}-${job.id || job.JobID || job.receivedNo || `worker-job-${index}`}`;
                   const currentStatus = normalizeStatus(job.status || job.Status);
+                  const receivedDuration = getReceivedDurationInfo(job);
+                  const receivedDateText = formatReceivedDateDisplay(job);
                   
                   const jobLat = job.latitude || job.Latitude;
                   const jobLng = job.longitude || job.Longitude;
@@ -990,11 +1330,23 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                         currentUrgency === 'ด่วน' ? 'bg-amber-500' : 'bg-slate-300'
                       }`} />
 
-                      <div className="flex justify-between items-start pl-2">
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex justify-between items-start pl-2 gap-1.5 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg">
                             {jobNo}
                           </span>
+
+                          {actionDmaName && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              DMA: {actionDmaName}
+                            </span>
+                          )}
+
+                          {activeTab === 'dma' && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                              ทีม: {jobTechDisplay || '-'}
+                            </span>
+                          )}
 
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-0.5 ${
                             currentUrgency === 'ด่วนมาก' 
@@ -1006,6 +1358,19 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                             {currentUrgency === 'ด่วนมาก' && <AlertTriangle className="w-3 h-3 text-rose-600" />}
                             {currentUrgency}
                           </span>
+
+                          {receivedDuration && (
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 border ${
+                              receivedDuration.days >= 3
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : receivedDuration.days >= 1
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-sky-50 text-sky-700 border-sky-200'
+                            }`}>
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {receivedDuration.label}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -1023,6 +1388,10 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
 
                       <div className="space-y-1 pl-2">
                         <h4 className="font-bold text-slate-800 text-sm">{topicText}</h4>
+                        <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>วันที่รับแจ้ง: <strong className="text-slate-700">{receivedDateText}</strong></span>
+                        </p>
                         <p className="text-xs text-slate-600 flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                           <span className="font-semibold">{reporter}</span>
@@ -1043,7 +1412,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                             <div className="grid grid-cols-3 gap-2">
                               {parsedCitizenImages.map((imgUrl, imgIdx) => (
                                 <a 
-                                  key={`dispatch-img-${index}-${imgIdx}`} 
+                                  key={`dispatch-img-${activeTab}-${index}-${imgIdx}`} 
                                   href={imgUrl} 
                                   target="_blank" 
                                   rel="noopener noreferrer"
@@ -1257,8 +1626,8 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
               </div>
 
               <div className="relative space-y-2">
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
+                <div className="flex gap-1.5 items-center">
+                  <div className="relative flex-1 min-w-0">
                     <input
                       type="text"
                       value={searchTerm}
@@ -1288,7 +1657,17 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                     min="1"
                     value={equipmentQuantity}
                     onChange={(e) => setEquipmentQuantity(e.target.value)}
-                    className="w-16 bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none"
+                    title="จำนวน"
+                    className="w-14 bg-white border border-slate-200 rounded-xl px-1.5 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none shrink-0"
+                  />
+
+                  <input
+                    type="text"
+                    value={equipmentUnitInput}
+                    onChange={(e) => setEquipmentUnitInput(e.target.value)}
+                    placeholder="หน่วย"
+                    title="หน่วยของอุปกรณ์ (แก้ไขได้)"
+                    className="w-16 bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none shrink-0"
                   />
 
                   <button
@@ -1625,8 +2004,8 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                   </div>
 
                   <div className="relative space-y-2">
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
+                    <div className="flex gap-1.5 items-center">
+                      <div className="relative flex-1 min-w-0">
                         <input
                           type="text"
                           value={searchTerm}
@@ -1656,7 +2035,17 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                         min="1"
                         value={equipmentQuantity}
                         onChange={(e) => setEquipmentQuantity(e.target.value)}
-                        className="w-16 bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none"
+                        title="จำนวน"
+                        className="w-14 bg-white border border-slate-200 rounded-xl px-1.5 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none shrink-0"
+                      />
+
+                      <input
+                        type="text"
+                        value={equipmentUnitInput}
+                        onChange={(e) => setEquipmentUnitInput(e.target.value)}
+                        placeholder="หน่วย"
+                        title="หน่วยของอุปกรณ์ (แก้ไขได้)"
+                        className="w-16 bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-center focus:ring-2 focus:ring-blue-500 text-slate-800 outline-none shrink-0"
                       />
 
                       <button
