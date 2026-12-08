@@ -9,6 +9,21 @@ const ENABLE_TELEGRAM_NOTIFY = true;
 const TELEGRAM_BOT_TOKEN = "8601147798:AAFNBUcoRYH4tvZfyvWgxaXP9xrWiR4D6kk";
 const TELEGRAM_CHAT_ID = "-1003925252865";
 
+const THAI_MONTHS_FULL = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม'
+];
+
 export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] }) {
   const [selectedJobForDispatch, setSelectedJobForDispatch] = useState(null);
   const [selectedTeam, setSelectedTeam] = useState('');
@@ -40,7 +55,8 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
 
   const [pipelineSearch, setPipelineSearch] = useState('');
 
-  // 📄 State สำหรับการแบ่งหน้าสถานะ "ซ่อมเสร็จสิ้น" (หน้าละ 10 รายการ)
+  // 📄 State สำหรับการแบ่งหน้าสถานะ "มอบหมายช่างแล้ว" และ "ซ่อมเสร็จสิ้น" (หน้าละ 10 รายการ)
+  const [dispatchedPage, setDispatchedPage] = useState(1);
   const [completedPage, setCompletedPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -95,6 +111,86 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
     const cleanPhone = String(phoneStr).trim().replace(/^'/, '');
     if (!cleanPhone || cleanPhone === '-') return '-';
     return `'${cleanPhone}`;
+  };
+
+  // 🗓️ ฟอร์แมตวันที่และเวลาเป็นภาษาไทย พ.ศ. เช่น "26 พฤศจิกายน 2569 เวลา 15.22 น."
+  const formatThaiBuddhistDateTime = (dateInput) => {
+    if (!dateInput) return '-';
+    const rawStr = String(dateInput).trim();
+    if (!rawStr || rawStr === '-') return '-';
+
+    // กรณีเป็นรูปแบบ "26 พฤศจิกายน 2569 เวลา 15.22 น." หรือคล้ายกันอยู่แล้ว
+    const alreadyFullThaiMatch = rawStr.match(/^(\d{1,2})\s+([ก-์]+)\s+(\d{4})\s+เวลา\s+(\d{1,2})[:.](\d{2})\s*น\.?$/);
+    if (alreadyFullThaiMatch) {
+      const day = parseInt(alreadyFullThaiMatch[1], 10);
+      const monthName = alreadyFullThaiMatch[2];
+      const yearNum = parseInt(alreadyFullThaiMatch[3], 10);
+      const buddhistYear = yearNum < 2400 ? yearNum + 543 : yearNum;
+      const hh = String(alreadyFullThaiMatch[4]).padStart(2, '0');
+      const min = String(alreadyFullThaiMatch[5]).padStart(2, '0');
+      return `${day} ${monthName} ${buddhistYear} เวลา ${hh}.${min} น.`;
+    }
+
+    // กรณีเป็นรูปแบบ YYYY-MM-DD HH:mm หรือ YYYY-MM-DDTHH:mm:ss
+    const isoLikeMatch = rawStr.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/);
+    if (isoLikeMatch) {
+      const hasExplicitTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawStr);
+      let year = parseInt(isoLikeMatch[1], 10);
+      let monthIndex = parseInt(isoLikeMatch[2], 10) - 1;
+      let day = parseInt(isoLikeMatch[3], 10);
+      let hour = isoLikeMatch[4] !== undefined ? parseInt(isoLikeMatch[4], 10) : 0;
+      let minute = isoLikeMatch[5] !== undefined ? parseInt(isoLikeMatch[5], 10) : 0;
+      const second = isoLikeMatch[6] !== undefined ? parseInt(isoLikeMatch[6], 10) : 0;
+
+      if (hasExplicitTimezone) {
+        const utcDate = new Date(Date.UTC(year, monthIndex, day, hour, minute, second));
+        const thaiDate = new Date(utcDate.getTime() + (7 * 60 * 60 * 1000));
+        year = thaiDate.getUTCFullYear();
+        monthIndex = thaiDate.getUTCMonth();
+        day = thaiDate.getUTCDate();
+        hour = thaiDate.getUTCHours();
+        minute = thaiDate.getUTCMinutes();
+      }
+
+      const buddhistYear = year < 2400 ? year + 543 : year;
+      const monthName = THAI_MONTHS_FULL[monthIndex] || '';
+      const hh = String(hour).padStart(2, '0');
+      const min = String(minute).padStart(2, '0');
+
+      if (monthName) {
+        return `${day} ${monthName} ${buddhistYear} เวลา ${hh}.${min} น.`;
+      }
+    }
+
+    // กรณีเป็นรูปแบบ DD/MM/YYYY หรือ DD/MM/YYYY HH:mm
+    const dmyMatch = rawStr.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2})[:.](\d{2}))?$/);
+    if (dmyMatch) {
+      const day = parseInt(dmyMatch[1], 10);
+      const monthIndex = parseInt(dmyMatch[2], 10) - 1;
+      const yearNum = parseInt(dmyMatch[3], 10);
+      const buddhistYear = yearNum < 2400 ? yearNum + 543 : yearNum;
+      const monthName = THAI_MONTHS_FULL[monthIndex] || '';
+      const hh = String(dmyMatch[4] || '00').padStart(2, '0');
+      const min = String(dmyMatch[5] || '00').padStart(2, '0');
+      if (monthName) {
+        return `${day} ${monthName} ${buddhistYear} เวลา ${hh}.${min} น.`;
+      }
+    }
+
+    const parsedDate = new Date(dateInput);
+    if (!isNaN(parsedDate.getTime())) {
+      const thaiTime = new Date(parsedDate.getTime() + (7 * 60 * 60 * 1000));
+      const day = thaiTime.getUTCDate();
+      const monthName = THAI_MONTHS_FULL[thaiTime.getUTCMonth()] || '';
+      const buddhistYear = thaiTime.getUTCFullYear() + 543;
+      const hh = String(thaiTime.getUTCHours()).padStart(2, '0');
+      const min = String(thaiTime.getUTCMinutes()).padStart(2, '0');
+      if (monthName) {
+        return `${day} ${monthName} ${buddhistYear} เวลา ${hh}.${min} น.`;
+      }
+    }
+
+    return rawStr;
   };
 
   // 🕒 แปลงวันที่และเวลาเป็นรูปแบบ ค.ศ. ปี-เดือน-วัน เวลาประเทศไทย (YYYY-MM-DD HH:mm)
@@ -685,9 +781,10 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
     const formattedPhone = formatPhoneForSheet(adminEditForm.phone);
     // คง id / เลขเดิมไว้เพื่ออัปเดตแถวเดิมในชีท ไม่สร้างเรคคอร์ดใหม่
     const targetId = editingAdminJob.id || editingAdminJob.JobID || previousJobNo;
-    const preservedTimestamp = editingAdminJob.receivedAt || editingAdminJob.Timestamp
-      ? formatThaiDateTimeString(editingAdminJob.receivedAt || editingAdminJob.Timestamp)
-      : getThaiTimestamp();
+    const rawReceivedSource = editingAdminJob.receivedAt || editingAdminJob.Timestamp || editingAdminJob.createdAt;
+    const preservedTimestamp = rawReceivedSource
+      ? formatThaiBuddhistDateTime(rawReceivedSource)
+      : formatThaiBuddhistDateTime(new Date());
 
     const preservedCompletedAt = editingAdminJob.completedAt || editingAdminJob.CompletedAt || editingAdminJob.closedAt || editingAdminJob.ClosedAt || '';
     const isJobIdChanged = previousJobNo !== cleanNewReceivedNo;
@@ -705,6 +802,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
       receivedNo: cleanNewReceivedNo,
       WaysReport: adminEditForm.waysReport, // 📢 บันทึกคอลัมน์ WaysReport
       waysReport: adminEditForm.waysReport,
+      receivedAt: preservedTimestamp,
       timestamp: preservedTimestamp,
       Timestamp: preservedTimestamp,
       reporterName: adminEditForm.reporterName,
@@ -821,6 +919,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
             value={pipelineSearch}
             onChange={(e) => {
               setPipelineSearch(e.target.value);
+              setDispatchedPage(1);
               setCompletedPage(1);
             }}
             placeholder="ค้นหาเลขรับแจ้ง, ชื่อ, สถานที่..."
@@ -830,6 +929,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
             <button
               onClick={() => {
                 setPipelineSearch('');
+                setDispatchedPage(1);
                 setCompletedPage(1);
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
@@ -877,9 +977,13 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
 
           let paginatedJobs = colJobs;
           let totalPages = 1;
-          if (col.id === 'COMPLETED') {
+          const isPaginatedColumn = col.id === 'DISPATCHED' || col.id === 'COMPLETED';
+          const currentPage = col.id === 'DISPATCHED' ? dispatchedPage : completedPage;
+
+          if (isPaginatedColumn) {
             totalPages = Math.ceil(colJobs.length / itemsPerPage) || 1;
-            const startIndex = (completedPage - 1) * itemsPerPage;
+            const safePage = Math.min(currentPage, totalPages);
+            const startIndex = (safePage - 1) * itemsPerPage;
             paginatedJobs = colJobs.slice(startIndex, startIndex + itemsPerPage);
           }
 
@@ -909,7 +1013,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
                     const displayPhone = job.phone || job.Phone ? String(job.phone || job.Phone).replace(/^'/, '') : '-';
 
                     const rawReceivedAt = job.receivedAt || job.Timestamp || job.createdAt;
-                    const formattedReceivedAt = rawReceivedAt ? formatThaiDateTimeString(rawReceivedAt) : '-';
+                    const formattedReceivedAt = rawReceivedAt ? formatThaiBuddhistDateTime(rawReceivedAt) : '-';
 
                     const rawDispatchedAt = job.dispatchedAt || job.AssignedAt || job.assignedAt;
                     const formattedDispatchedAt = rawDispatchedAt ? formatThaiDateTimeString(rawDispatchedAt) : '';
@@ -1106,22 +1210,34 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
                 )}
               </div>
 
-              {/* 📄 แผงควบคุมการเปลี่ยนหน้า (Pagination) เฉพาะคอลัมน์ COMPLETED */}
-              {col.id === 'COMPLETED' && colJobs.length > itemsPerPage && (
+              {/* 📄 แผงควบคุมการเปลี่ยนหน้า (Pagination) สำหรับคอลัมน์ DISPATCHED และ COMPLETED */}
+              {isPaginatedColumn && colJobs.length > itemsPerPage && (
                 <div className="pt-3 mt-3 border-t border-slate-200/60 flex items-center justify-between text-xs font-medium text-slate-600">
                   <button
-                    onClick={() => setCompletedPage(prev => Math.max(prev - 1, 1))}
-                    disabled={completedPage === 1}
+                    onClick={() => {
+                      if (col.id === 'DISPATCHED') {
+                        setDispatchedPage(prev => Math.max(prev - 1, 1));
+                      } else {
+                        setCompletedPage(prev => Math.max(prev - 1, 1));
+                      }
+                    }}
+                    disabled={currentPage === 1}
                     className="p-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 cursor-pointer shadow-xs"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" /> ก่อนหน้า
                   </button>
                   <span className="font-bold text-slate-700 font-mono">
-                    {completedPage} / {totalPages}
+                    {Math.min(currentPage, totalPages)} / {totalPages}
                   </span>
                   <button
-                    onClick={() => setCompletedPage(prev => Math.min(prev + 1, totalPages))}
-                    disabled={completedPage === totalPages}
+                    onClick={() => {
+                      if (col.id === 'DISPATCHED') {
+                        setDispatchedPage(prev => Math.min(prev + 1, totalPages));
+                      } else {
+                        setCompletedPage(prev => Math.min(prev + 1, totalPages));
+                      }
+                    }}
+                    disabled={currentPage >= totalPages}
                     className="p-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 cursor-pointer shadow-xs"
                   >
                     ถัดไป <ChevronRight className="w-3.5 h-3.5" />
