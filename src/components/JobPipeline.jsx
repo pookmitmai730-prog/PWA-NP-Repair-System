@@ -600,6 +600,8 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
       receivedNo: originalReceivedNo,
       OldJobID: existingOldJobId,
       oldJobId: existingOldJobId,
+      phone: formattedPhone,
+      Phone: formattedPhone,
       technician: techDetails,
       techName: workerObj?.teamName || selectedTeam,
       techPhone: String(workerPhoneFormatted).replace(/^'/, ''),
