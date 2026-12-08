@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { MapContainer, TileLayer, Polygon, Marker, Popup, Tooltip, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup, Tooltip, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
-import initSqlJs from 'sql.js'
+import initSqlJs from 'sql.js';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
-import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save } from 'lucide-react';
+import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save, Flame, GitBranch, Sliders } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
@@ -12,8 +12,11 @@ const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLh
 const TEAMS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
 const TEAMS_SHEET_GID = "92380056";
 
-// 🗺️ พาธไฟล์ขอบเขตพื้นที่ DMA (.gpkg) ในโฟลเดอร์ public/
+// 🗺️ พาธไฟล์ขอบเขตพื้นที่ DMA, จุดดับเพลิง, เส้นแนวท่อ และประตูน้ำ (.gpkg) ในโฟลเดอร์ public/
 const DMA_GPKG_URL = "/B5522027_DMA_BOUNDARY.gpkg";
+const FIREHYDRANT_GPKG_URL = "/B5522027_FIREHYDRANT.gpkg";
+const PIPE_GPKG_URL = "/B5522027_PIPE.gpkg";
+const VALVE_GPKG_URL = "/B5522027_VALVE.gpkg";
 
 // 📍 จุดศูนย์กลางแผนที่เริ่มต้นที่จังหวัดนครพนม
 const defaultCenter = [17.4157, 104.7877];
@@ -342,6 +345,77 @@ const smallGreenDotIcon = L.divIcon({
   iconAnchor: [6, 6]
 });
 
+// 🟠 Custom Marker จุดดับเพลิง (Fire Hydrant)
+const fireHydrantIcon = L.divIcon({
+  className: 'custom-fire-hydrant-pin',
+  html: `<div style="width: 18px; height: 18px; background-color: #ea580c; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; color: #ffffff; font-size: 10px; font-weight: 700;">H</div>`,
+  iconSize: [18, 18],
+  iconAnchor: [9, 9]
+});
+
+// 🩵 Custom Marker ตำแหน่งประตูน้ำ (Valve)
+const valveIcon = L.divIcon({
+  className: 'custom-valve-pin',
+  html: `<div style="width: 18px; height: 18px; background-color: #0284c7; border: 2px solid #ffffff; border-radius: 4px; transform: rotate(45deg); box-shadow: 0 2px 6px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center;"><span style="transform: rotate(-45deg); color: #ffffff; font-size: 9px; font-weight: 800; line-height: 1;">V</span></div>`,
+  iconSize: [18, 18],
+  iconAnchor: [9, 9]
+});
+
+// 🎨 กำหนดสีและความหนาของเส้นแนวท่อโดยใช้ sizeId (ขนาด 100-110 เป็นสีเหลือง #eab308)
+const getPipeStyleBySizeId = (rawSizeId, fallbackRawSize = '') => {
+  const key = String(rawSizeId ?? '').trim();
+
+  const sizeIdColorMap = {
+    '1': { color: '#ec4899', weight: 2.2, opacity: 0.9 },
+    '2': { color: '#db2777', weight: 2.5, opacity: 0.92 },
+    '3': { color: '#eab308', weight: 2.8, opacity: 0.92 },
+    '4': { color: '#16a34a', weight: 3.2, opacity: 0.92 },
+    '5': { color: '#2563eb', weight: 3.6, opacity: 0.94 },
+    '6': { color: '#dc2626', weight: 4.0, opacity: 0.94 },
+    '7': { color: '#78350f', weight: 4.3, opacity: 0.95 },
+    '8': { color: '#7c3aed', weight: 4.6, opacity: 0.95 },
+    '9': { color: '#0d9488', weight: 5.0, opacity: 0.95 },
+    '20': { color: '#f472b6', weight: 2.2, opacity: 0.9 },
+    '25': { color: '#f472b6', weight: 2.2, opacity: 0.9 },
+    '32': { color: '#ec4899', weight: 2.4, opacity: 0.9 },
+    '40': { color: '#db2777', weight: 2.5, opacity: 0.92 },
+    '50': { color: '#be185d', weight: 2.7, opacity: 0.92 },
+    '63': { color: '#f59e0b', weight: 2.8, opacity: 0.92 },
+    '75': { color: '#eab308', weight: 2.9, opacity: 0.92 },
+    '100': { color: '#eab308', weight: 3.1, opacity: 0.94 },
+    '110': { color: '#eab308', weight: 3.2, opacity: 0.94 },
+    '150': { color: '#15803d', weight: 3.5, opacity: 0.94 },
+    '160': { color: '#15803d', weight: 3.6, opacity: 0.94 },
+    '200': { color: '#3b82f6', weight: 3.8, opacity: 0.94 },
+    '225': { color: '#2563eb', weight: 4.0, opacity: 0.94 },
+    '250': { color: '#ef4444', weight: 4.2, opacity: 0.95 },
+    '300': { color: '#dc2626', weight: 4.5, opacity: 0.95 },
+    '315': { color: '#991b1b', weight: 4.6, opacity: 0.95 },
+    '400': { color: '#7c3aed', weight: 5.0, opacity: 0.95 },
+    '630': { color: '#0f766e', weight: 5.4, opacity: 0.95 }
+  };
+
+  if (key && sizeIdColorMap[key]) {
+    return sizeIdColorMap[key];
+  }
+
+  const fallbackSource = key || String(fallbackRawSize ?? '').trim();
+  const sizeNum = parseFloat(fallbackSource.replace(/[^\d.]/g, ''));
+  if (!isNaN(sizeNum) && sizeNum > 0) {
+    if (sizeNum >= 100 && sizeNum <= 110) return { color: '#eab308', weight: 3.1, opacity: 0.94 };
+    if (sizeNum < 50) return { color: '#ec4899', weight: 2.2, opacity: 0.9 };
+    if (sizeNum === 50) return { color: '#db2777', weight: 2.5, opacity: 0.9 };
+    if (sizeNum >= 150 && sizeNum <= 160) return { color: '#16a34a', weight: 3.2, opacity: 0.9 };
+    if (sizeNum >= 200 && sizeNum <= 225) return { color: '#2563eb', weight: 3.6, opacity: 0.9 };
+    if (sizeNum >= 250 && sizeNum <= 280) return { color: '#dc2626', weight: 4.0, opacity: 0.92 };
+    if (sizeNum >= 300 && sizeNum <= 315) return { color: '#78350f', weight: 4.3, opacity: 0.92 };
+    if (sizeNum === 400) return { color: '#7c3aed', weight: 4.8, opacity: 0.95 };
+    if (sizeNum === 630) return { color: '#0d9488', weight: 5.4, opacity: 0.95 };
+  }
+
+  return { color: '#64748b', weight: 3, opacity: 0.85 };
+};
+
 // 🕒 แปลงวันที่/เวลา เป็นรูปแบบวันเวลาไทยเต็ม (เช่น 17 พฤศจิกายน 2569 เวลา 14.38 น.)
 const formatThaiDateTime = (rawDate) => {
   if (!rawDate || rawDate === '-') return '-';
@@ -423,11 +497,11 @@ const calculateDailyFlowRate = (sizeMm, pressureBar) => {
   if (!sizeMm || isNaN(sizeMm) || sizeMm <= 0) return 0;
   const pipeRadiusM = (sizeMm / 1000) / 2;
   const pipeAreaM2 = Math.PI * Math.pow(pipeRadiusM, 2);
-  const leakAreaRatio = 0.02; 
+  const leakAreaRatio = 0.02;
   const effectiveLeakAreaM2 = pipeAreaM2 * leakAreaRatio;
   const pressurePa = pressureBar * 100000;
-  const velocity = Math.sqrt((2 * pressurePa) / 1000); 
-  const flowRateM3PerSec = effectiveLeakAreaM2 * velocity * 0.62; 
+  const velocity = Math.sqrt((2 * pressurePa) / 1000);
+  const flowRateM3PerSec = effectiveLeakAreaM2 * velocity * 0.62;
   return flowRateM3PerSec * 86400;
 };
 
@@ -505,6 +579,140 @@ const parseGeoPackageGeometry = (blob) => {
   }
 };
 
+// 🧩 แปลง GeoPackage Binary Geometry (WKB) เป็นอาร์เรย์ของพิกัดจุด [lat, lng]
+const parseGeoPackagePoint = (blob) => {
+  if (!blob || blob.length < 8) return [];
+  let offset = 0;
+  let flags = 0;
+  if (blob[0] === 0x47 && blob[1] === 0x50) {
+    flags = blob[3];
+    const envelopeType = (flags >> 1) & 0x07;
+    const envelopeSizes = [0, 32, 48, 48, 64];
+    offset = 8 + (envelopeSizes[envelopeType] || 0);
+  }
+
+  const view = new DataView(blob.buffer, blob.byteOffset + offset, blob.byteLength - offset);
+  let pos = 0;
+
+  const readUint32 = (littleEndian) => {
+    const val = view.getUint32(pos, littleEndian);
+    pos += 4;
+    return val;
+  };
+
+  const readDouble = (littleEndian) => {
+    const val = view.getFloat64(pos, littleEndian);
+    pos += 8;
+    return val;
+  };
+
+  const parseWkbPoint = () => {
+    if (pos + 5 > view.byteLength) return [];
+    const byteOrder = view.getUint8(pos);
+    pos += 1;
+    const littleEndian = byteOrder === 1;
+    let wkbType = readUint32(littleEndian);
+    if (wkbType >= 1000 && wkbType < 2000) wkbType -= 1000;
+    else if (wkbType >= 2000 && wkbType < 3000) wkbType -= 2000;
+    else if (wkbType >= 3000 && wkbType < 4000) wkbType -= 3000;
+    else if (wkbType > 0x20000000) wkbType &= 0xff;
+
+    const points = [];
+    if (wkbType === 1) {
+      if (pos + 16 <= view.byteLength) {
+        const x = readDouble(littleEndian); // lng
+        const y = readDouble(littleEndian); // lat
+        if (!isNaN(y) && !isNaN(x)) {
+          points.push([y, x]);
+        }
+      }
+    } else if (wkbType === 4) {
+      const numPoints = readUint32(littleEndian);
+      for (let i = 0; i < numPoints; i++) {
+        points.push(...parseWkbPoint());
+      }
+    }
+    return points;
+  };
+
+  try {
+    return parseWkbPoint();
+  } catch (err) {
+    console.error("Error parsing GPKG point geometry:", err);
+    return [];
+  }
+};
+
+// 🧩 แปลง GeoPackage Binary Geometry (WKB) เป็นอาร์เรย์ของเส้น [ [lat, lng], ... ]
+const parseGeoPackageLineString = (blob) => {
+  if (!blob || blob.length < 8) return [];
+  let offset = 0;
+  let flags = 0;
+  if (blob[0] === 0x47 && blob[1] === 0x50) {
+    flags = blob[3];
+    const envelopeType = (flags >> 1) & 0x07;
+    const envelopeSizes = [0, 32, 48, 48, 64];
+    offset = 8 + (envelopeSizes[envelopeType] || 0);
+  }
+
+  const view = new DataView(blob.buffer, blob.byteOffset + offset, blob.byteLength - offset);
+  let pos = 0;
+
+  const readUint32 = (littleEndian) => {
+    const val = view.getUint32(pos, littleEndian);
+    pos += 4;
+    return val;
+  };
+
+  const readDouble = (littleEndian) => {
+    const val = view.getFloat64(pos, littleEndian);
+    pos += 8;
+    return val;
+  };
+
+  const parseWkbLine = () => {
+    if (pos + 5 > view.byteLength) return [];
+    const byteOrder = view.getUint8(pos);
+    pos += 1;
+    const littleEndian = byteOrder === 1;
+    let wkbType = readUint32(littleEndian);
+    if (wkbType >= 1000 && wkbType < 2000) wkbType -= 1000;
+    else if (wkbType >= 2000 && wkbType < 3000) wkbType -= 2000;
+    else if (wkbType >= 3000 && wkbType < 4000) wkbType -= 3000;
+    else if (wkbType > 0x20000000) wkbType &= 0xff;
+
+    const lines = [];
+    if (wkbType === 2) {
+      const numPoints = readUint32(littleEndian);
+      const line = [];
+      for (let p = 0; p < numPoints; p++) {
+        if (pos + 16 > view.byteLength) break;
+        const x = readDouble(littleEndian); // lng
+        const y = readDouble(littleEndian); // lat
+        if (!isNaN(y) && !isNaN(x)) {
+          line.push([y, x]);
+        }
+      }
+      if (line.length >= 2) {
+        lines.push(line);
+      }
+    } else if (wkbType === 5) {
+      const numLines = readUint32(littleEndian);
+      for (let i = 0; i < numLines; i++) {
+        lines.push(...parseWkbLine());
+      }
+    }
+    return lines;
+  };
+
+  try {
+    return parseWkbLine();
+  } catch (err) {
+    console.error("Error parsing GPKG linestring geometry:", err);
+    return [];
+  }
+};
+
 // 📦 โหลดขอบเขต DMA จากไฟล์ B5522027_DMA_BOUNDARY.gpkg
 const loadDmaBoundariesFromGpkg = async (url) => {
   const response = await fetch(url, { cache: 'no-store' });
@@ -567,6 +775,260 @@ const loadDmaBoundariesFromGpkg = async (url) => {
   }
 };
 
+// 📦 โหลดจุดดับเพลิงจากไฟล์ B5522027_FIREHYDRANT.gpkg
+const loadFireHydrantsFromGpkg = async (url) => {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
+  }
+
+  const buffer = await response.arrayBuffer();
+  const SQL = await initSqlJs({
+    locateFile: () => sqlWasmUrl
+  });
+
+  const db = new SQL.Database(new Uint8Array(buffer));
+
+  try {
+    const contentsRes = db.exec(
+      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
+    );
+    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
+    if (!tableName) {
+      throw new Error("ไม่พบตารางข้อมูลจุดดับเพลิง (features) ในไฟล์ .gpkg");
+    }
+
+    const geomColRes = db.exec(
+      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
+    );
+    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
+
+    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
+    if (!rowsRes || rowsRes.length === 0) return [];
+
+    const { columns, values } = rowsRes[0];
+    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
+
+    const hydrants = [];
+    values.forEach((row, rowIdx) => {
+      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
+      const coordsList = parseGeoPackagePoint(geomBlob);
+
+      const attrs = {};
+      columns.forEach((colName, cIdx) => {
+        if (cIdx === geomIdx) return;
+        const val = row[cIdx];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          attrs[colName] = String(val).trim();
+        }
+      });
+
+      const title =
+        attrs.name ||
+        attrs.NAME ||
+        attrs.label ||
+        attrs.LABEL ||
+        attrs.code ||
+        attrs.CODE ||
+        attrs.id ||
+        attrs.ID ||
+        `จุดดับเพลิง #${rowIdx + 1}`;
+
+      coordsList.forEach(([lat, lng], ptIdx) => {
+        if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+          hydrants.push({
+            id: `hydrant-${rowIdx}-${ptIdx}`,
+            title,
+            lat,
+            lng,
+            attrs
+          });
+        }
+      });
+    });
+
+    return hydrants;
+  } finally {
+    db.close();
+  }
+};
+
+// 📦 โหลดเส้นแนวท่อจากไฟล์ B5522027_PIPE.gpkg
+const loadPipesFromGpkg = async (url) => {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
+  }
+
+  const buffer = await response.arrayBuffer();
+  const SQL = await initSqlJs({
+    locateFile: () => sqlWasmUrl
+  });
+
+  const db = new SQL.Database(new Uint8Array(buffer));
+
+  try {
+    const contentsRes = db.exec(
+      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
+    );
+    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
+    if (!tableName) {
+      throw new Error("ไม่พบตารางข้อมูลเส้นแนวท่อ (features) ในไฟล์ .gpkg");
+    }
+
+    const geomColRes = db.exec(
+      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
+    );
+    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
+
+    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
+    if (!rowsRes || rowsRes.length === 0) return [];
+
+    const { columns, values } = rowsRes[0];
+    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
+
+    const pipes = [];
+    values.forEach((row, rowIdx) => {
+      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
+      const lines = parseGeoPackageLineString(geomBlob);
+
+      const attrs = {};
+      columns.forEach((colName, cIdx) => {
+        if (cIdx === geomIdx) return;
+        const val = row[cIdx];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          attrs[colName] = String(val).trim();
+        }
+      });
+
+      const sizeIdVal =
+        attrs.sizeId ??
+        attrs.sizeID ??
+        attrs.SIZEID ??
+        attrs.size_id ??
+        attrs.SIZE_ID ??
+        '';
+
+      const sizeVal =
+        sizeIdVal ||
+        attrs.size ||
+        attrs.SIZE ||
+        attrs.diameter ||
+        attrs.DIAMETER ||
+        attrs.pipesize ||
+        attrs.PIPESIZE ||
+        attrs.dia ||
+        attrs.DIA ||
+        '';
+
+      const title =
+        attrs.name ||
+        attrs.NAME ||
+        attrs.label ||
+        attrs.LABEL ||
+        (sizeIdVal ? `แนวท่อ sizeId: ${sizeIdVal}` : sizeVal ? `แนวท่อขนาด ${sizeVal}` : `แนวท่อ #${rowIdx + 1}`);
+
+      const style = getPipeStyleBySizeId(sizeIdVal, sizeVal);
+
+      lines.forEach((positions, lineIdx) => {
+        if (Array.isArray(positions) && positions.length >= 2) {
+          pipes.push({
+            id: `pipe-${rowIdx}-${lineIdx}`,
+            title,
+            sizeIdVal,
+            sizeVal,
+            style,
+            positions,
+            attrs
+          });
+        }
+      });
+    });
+
+    return pipes;
+  } finally {
+    db.close();
+  }
+};
+
+// 📦 โหลดตำแหน่งประตูน้ำจากไฟล์ B5522027_VALVE.gpkg
+const loadValvesFromGpkg = async (url) => {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
+  }
+
+  const buffer = await response.arrayBuffer();
+  const SQL = await initSqlJs({
+    locateFile: () => sqlWasmUrl
+  });
+
+  const db = new SQL.Database(new Uint8Array(buffer));
+
+  try {
+    const contentsRes = db.exec(
+      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
+    );
+    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
+    if (!tableName) {
+      throw new Error("ไม่พบตารางข้อมูลประตูน้ำ (features) ในไฟล์ .gpkg");
+    }
+
+    const geomColRes = db.exec(
+      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
+    );
+    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
+
+    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
+    if (!rowsRes || rowsRes.length === 0) return [];
+
+    const { columns, values } = rowsRes[0];
+    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
+
+    const valves = [];
+    values.forEach((row, rowIdx) => {
+      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
+      const coordsList = parseGeoPackagePoint(geomBlob);
+
+      const attrs = {};
+      columns.forEach((colName, cIdx) => {
+        if (cIdx === geomIdx) return;
+        const val = row[cIdx];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          attrs[colName] = String(val).trim();
+        }
+      });
+
+      const title =
+        attrs.name ||
+        attrs.NAME ||
+        attrs.label ||
+        attrs.LABEL ||
+        attrs.code ||
+        attrs.CODE ||
+        attrs.id ||
+        attrs.ID ||
+        `ประตูน้ำ #${rowIdx + 1}`;
+
+      coordsList.forEach(([lat, lng], ptIdx) => {
+        if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+          valves.push({
+            id: `valve-${rowIdx}-${ptIdx}`,
+            title,
+            lat,
+            lng,
+            attrs
+          });
+        }
+      });
+    });
+
+    return valves;
+  } finally {
+    db.close();
+  }
+};
+
 // 🖱️ ดักจับคลิกบนแผนที่
 function MapClickHandler({ onMapClick }) {
   useMapEvents({
@@ -584,6 +1046,28 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [dmaZones, setDmaZones] = useState([]);
   const [loadingDma, setLoadingDma] = useState(false);
   const [dmaError, setDmaError] = useState('');
+
+  // 🚒 State สำหรับเลเยอร์จุดดับเพลิง B5522027_FIREHYDRANT.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
+  const [fireHydrants, setFireHydrants] = useState([]);
+  const [loadingHydrants, setLoadingHydrants] = useState(false);
+  const [hydrantsError, setHydrantsError] = useState('');
+  const [showFireHydrants, setShowFireHydrants] = useState(false);
+  const hasLoadedHydrantsRef = useRef(false);
+
+  // 🚰 State สำหรับเลเยอร์เส้นแนวท่อ B5522027_PIPE.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
+  const [pipes, setPipes] = useState([]);
+  const [loadingPipes, setLoadingPipes] = useState(false);
+  const [pipesError, setPipesError] = useState('');
+  const [showPipes, setShowPipes] = useState(false);
+  const hasLoadedPipesRef = useRef(false);
+
+  // 🔧 State สำหรับเลเยอร์ตำแหน่งประตูน้ำ B5522027_VALVE.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
+  const [valves, setValves] = useState([]);
+  const [loadingValves, setLoadingValves] = useState(false);
+  const [valvesError, setValvesError] = useState('');
+  const [showValves, setShowValves] = useState(false);
+  const hasLoadedValvesRef = useRef(false);
+
   // 🔌 เตรียมโครงสร้างค่าแรงดันแต่ละพื้นที่ DMA เพื่อรองรับการอัปเดตแบบ Realtime จาก ESP32 ในอนาคต
   const [esp32PressuresByZone, setEsp32PressuresByZone] = useState({});
   // 🎛️ สถานะเปิด/ปิดป๊อบอัพลอยรายพื้นที่ DMA
@@ -614,7 +1098,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [showPendingMarkers, setShowPendingMarkers] = useState(true);
   const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
 
-  // 🗺️ State สำหรับสลับโหมดแผนที่ ( เริ่มต้นเป็นแผนที่ถนนมาตรฐาน )
+  // 🗺️ State สำหรับสลับโหมดแผนที่ (เริ่มต้นเป็นแผนที่ถนนมาตรฐาน)
   const [mapLayerMode, setMapLayerMode] = useState('streets');
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -905,10 +1389,80 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     }
   };
 
+  const fetchFireHydrants = async () => {
+    setLoadingHydrants(true);
+    setHydrantsError('');
+    hasLoadedHydrantsRef.current = true;
+    try {
+      const hydrants = await loadFireHydrantsFromGpkg(FIREHYDRANT_GPKG_URL);
+      setFireHydrants(hydrants);
+    } catch (error) {
+      console.error("Error loading fire hydrant file:", error);
+      setHydrantsError(error?.message || `ไม่สามารถโหลดไฟล์ ${FIREHYDRANT_GPKG_URL} ได้`);
+      setFireHydrants([]);
+    } finally {
+      setLoadingHydrants(false);
+    }
+  };
+
+  const fetchPipes = async () => {
+    setLoadingPipes(true);
+    setPipesError('');
+    hasLoadedPipesRef.current = true;
+    try {
+      const pipeList = await loadPipesFromGpkg(PIPE_GPKG_URL);
+      setPipes(pipeList);
+    } catch (error) {
+      console.error("Error loading pipe file:", error);
+      setPipesError(error?.message || `ไม่สามารถโหลดไฟล์ ${PIPE_GPKG_URL} ได้`);
+      setPipes([]);
+    } finally {
+      setLoadingPipes(false);
+    }
+  };
+
+  const fetchValves = async () => {
+    setLoadingValves(true);
+    setValvesError('');
+    hasLoadedValvesRef.current = true;
+    try {
+      const valveList = await loadValvesFromGpkg(VALVE_GPKG_URL);
+      setValves(valveList);
+    } catch (error) {
+      console.error("Error loading valve file:", error);
+      setValvesError(error?.message || `ไม่สามารถโหลดไฟล์ ${VALVE_GPKG_URL} ได้`);
+      setValves([]);
+    } finally {
+      setLoadingValves(false);
+    }
+  };
+
+  // โหลดเฉพาะขอบเขต DMA และรายชื่อทีมตอนเปิดหน้าแรก (ปิดและไม่โหลดจุดดับเพลิง ประตูน้ำ และเส้นท่อไว้ก่อนเพื่อความเร็ว)
   useEffect(() => {
     fetchDmaBoundaries();
     fetchTeamsList();
   }, []);
+
+  // โหลดข้อมูลจุดดับเพลิงเมื่อกดเปิดแสดงเลเยอร์จุดดับเพลิงครั้งแรก
+  useEffect(() => {
+    if (showFireHydrants && !hasLoadedHydrantsRef.current) {
+      fetchFireHydrants();
+    }
+  }, [showFireHydrants]);
+
+  // โหลดข้อมูลเส้นท่อเมื่อกดเปิดแสดงเลเยอร์เส้นท่อครั้งแรก
+  useEffect(() => {
+    if (showPipes && !hasLoadedPipesRef.current) {
+      fetchPipes();
+    }
+  }, [showPipes]);
+
+  // โหลดข้อมูลประตูน้ำเมื่อกดเปิดแสดงเลเยอร์ประตูน้ำครั้งแรก
+  useEffect(() => {
+    if (showValves && !hasLoadedValvesRef.current) {
+      fetchValves();
+    }
+  }, [showValves]);
 
   useEffect(() => {
     if (propJobs && Array.isArray(propJobs) && propJobs.length > 0) {
@@ -1403,7 +1957,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         const dateStart = parseJobDate(timestampStr);
         const dateEnd = parseJobDate(closedAtStr);
 
-        let durationDays = 1; 
+        let durationDays = 1;
         if (dateStart && dateEnd && dateEnd >= dateStart) {
           const diffMs = dateEnd - dateStart;
           durationDays = Math.max(diffMs / (1000 * 60 * 60 * 24), 0.04);
@@ -1465,13 +2019,13 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   };
 
   const currentTile = getTileLayerConfig();
+  const isAnyGpkgLoading = loadingDma || loadingHydrants || loadingPipes || loadingValves;
 
   return (
     <div
       style={{ fontFamily: "'Sarabun', 'Noto Sans Thai', sans-serif" }}
       className="max-w-7xl mx-auto px-4 py-6 space-y-6 text-slate-800"
     >
-      
       {/* 🌟 ส่วนหัวรายงานและตัวกรองช่วงเวลา */}
       <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
         <div>
@@ -1487,32 +2041,40 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             {loadingDma && <span>• กำลังโหลดขอบเขต DMA...</span>}
             {!loadingDma && dmaZones.length > 0 && <span>• ขอบเขต DMA ({dmaZones.length} พื้นที่)</span>}
             {dmaError && <span className="text-rose-600">• {dmaError}</span>}
+            {loadingPipes && <span>• กำลังโหลดเส้นแนวท่อ...</span>}
+            {showPipes && !loadingPipes && pipes.length > 0 && <span>• เส้นแนวท่อ ({pipes.length} แนว)</span>}
+            {pipesError && <span className="text-rose-600">• {pipesError}</span>}
+            {loadingValves && <span>• กำลังโหลดประตูน้ำ...</span>}
+            {showValves && !loadingValves && valves.length > 0 && <span>• ประตูน้ำ ({valves.length} จุด)</span>}
+            {valvesError && <span className="text-rose-600">• {valvesError}</span>}
+            {loadingHydrants && <span>• กำลังโหลดจุดดับเพลิง...</span>}
+            {showFireHydrants && !loadingHydrants && fireHydrants.length > 0 && <span>• จุดดับเพลิง ({fireHydrants.length} จุด)</span>}
+            {hydrantsError && <span className="text-rose-600">• {hydrantsError}</span>}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
-          
           {/* 📅 ตัวเลือกช่วงวันที่กำหนดเอง */}
           <div className="bg-slate-50 border border-slate-200 p-2 rounded-2xl flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 px-1 text-slate-600 text-xs font-bold">
               <CalendarDays className="w-4 h-4 text-blue-600" />
               <span>ช่วงวันที่:</span>
             </div>
-            <input 
+            <input
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               className="bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-semibold text-slate-700"
             />
             <span className="text-xs text-slate-400 font-bold">ถึง</span>
-            <input 
+            <input
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               className="bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-semibold text-slate-700"
             />
             {(startDate || endDate) && (
-              <button 
+              <button
                 onClick={handleClearDateFilter}
                 className="bg-rose-50 hover:bg-rose-100 text-rose-600 px-2 py-1 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
@@ -1542,12 +2104,19 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </div>
 
           <button
-            onClick={() => { fetchJobsFromSheet(); fetchDmaBoundaries(); fetchTeamsList(); }}
-            disabled={loading || loadingDma}
+            onClick={() => {
+              fetchJobsFromSheet();
+              fetchDmaBoundaries();
+              fetchTeamsList();
+              if (showFireHydrants || hasLoadedHydrantsRef.current) fetchFireHydrants();
+              if (showPipes || hasLoadedPipesRef.current) fetchPipes();
+              if (showValves || hasLoadedValvesRef.current) fetchValves();
+            }}
+            disabled={loading || isAnyGpkgLoading}
             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center gap-2 shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-4 h-4 ${(loading || loadingDma) ? 'animate-spin' : ''}`} />
-            {(loading || loadingDma) ? 'กำลังโหลด...' : 'รีเฟรช'}
+            <RefreshCw className={`w-4 h-4 ${(loading || isAnyGpkgLoading) ? 'animate-spin' : ''}`} />
+            {(loading || isAnyGpkgLoading) ? 'กำลังโหลด...' : 'รีเฟรช'}
           </button>
         </div>
       </div>
@@ -1737,8 +2306,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
       {/* 🗺️ แผนที่ Leaflet พร้อมแถบสลับโหมดแผนที่/สัญลักษณ์จุดซ่อมด้านบน และเมนูควบคุมป๊อบอัพลอยด้านขวา */}
       <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 space-y-3">
-        
-        {/* 🎛️ แถบปุ่มสลับโหมดแผนที่ และสัญลักษณ์จุดซ่อม (เลือกแสดง/ซ่อนได้) */}
+        {/* 🎛️ แถบปุ่มสลับโหมดแผนที่ และเลเยอร์ข้อมูล (เลือกแสดง/ซ่อนได้) */}
         <div className="bg-slate-50 border border-slate-200 p-2.5 rounded-2xl flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 px-1 flex-wrap">
             <Layers className="w-4 h-4 text-blue-600" />
@@ -1753,8 +2321,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   key={mode.id}
                   onClick={() => setMapLayerMode(mode.id)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shadow-2xs ${
-                    mapLayerMode === mode.id 
-                      ? 'bg-blue-600 text-white shadow-sm' 
+                    mapLayerMode === mode.id
+                      ? 'bg-blue-600 text-white shadow-sm'
                       : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
@@ -1764,9 +2332,9 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             </div>
           </div>
 
-          {/* 📍 สัญลักษณ์และปุ่มเปิด/ปิดจุดซ่อมท่อ */}
+          {/* 📍 สัญลักษณ์และปุ่มเปิด/ปิดจุดซ่อมท่อ เส้นแนวท่อ ประตูน้ำ และจุดดับเพลิง */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-slate-600">สัญลักษณ์จุดซ่อม:</span>
+            <span className="text-xs font-bold text-slate-600">เลเยอร์ข้อมูล:</span>
 
             <button
               type="button"
@@ -1797,15 +2365,60 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               <span>จุดซ่อมที่ดำเนินการแล้ว ({filteredCompletedJobs.length})</span>
               {showCompletedMarkers ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPipes((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                showPipes
+                  ? 'bg-sky-50 border-sky-200 text-sky-700 shadow-2xs'
+                  : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
+              }`}
+              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์เส้นแนวท่อ"
+            >
+              <GitBranch className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span>เส้นแนวท่อ{loadingPipes ? ' (กำลังโหลด...)' : hasLoadedPipesRef.current ? ` (${pipes.length})` : ''}</span>
+              {showPipes ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowValves((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                showValves
+                  ? 'bg-cyan-50 border-cyan-200 text-cyan-800 shadow-2xs'
+                  : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
+              }`}
+              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์ตำแหน่งประตูน้ำ"
+            >
+              <Sliders className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+              <span>ประตูน้ำ{loadingValves ? ' (กำลังโหลด...)' : hasLoadedValvesRef.current ? ` (${valves.length})` : ''}</span>
+              {showValves ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowFireHydrants((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                showFireHydrants
+                  ? 'bg-orange-50 border-orange-200 text-orange-700 shadow-2xs'
+                  : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
+              }`}
+              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์จุดดับเพลิง"
+            >
+              <Flame className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              <span>จุดดับเพลิง{loadingHydrants ? ' (กำลังโหลด...)' : hasLoadedHydrantsRef.current ? ` (${fireHydrants.length})` : ''}</span>
+              {showFireHydrants ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           {/* พื้นที่แผนที่หลัก */}
           <div className="lg:col-span-8 xl:col-span-9 relative w-full h-[620px] rounded-2xl overflow-hidden border border-slate-200">
-            <MapContainer 
-              center={defaultCenter} 
-              zoom={10} 
+            <MapContainer
+              center={defaultCenter}
+              zoom={10}
               style={{ width: '100%', height: '100%' }}
             >
               <TileLayer
@@ -1858,6 +2471,31 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   </Polygon>
                 );
               })}
+
+              {/* 1.5 เลเยอร์เส้นแนวท่อจากไฟล์ B5522027_PIPE.gpkg */}
+              {showPipes && pipes.map((pipe) => (
+                <Polyline
+                  key={pipe.id}
+                  positions={pipe.positions}
+                  pathOptions={pipe.style}
+                >
+                  <Popup>
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[190px]">
+                      <div className="flex items-center justify-between gap-2 border-b pb-1">
+                        <span className="font-bold text-sky-700">{pipe.title}</span>
+                        <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                          เส้นแนวท่อ
+                        </span>
+                      </div>
+                      {Object.entries(pipe.attrs || {}).slice(0, 6).map(([k, v]) => (
+                        <p key={k} className="text-[11px] text-slate-600">
+                          <strong>{k}:</strong> {v}
+                        </p>
+                      ))}
+                    </div>
+                  </Popup>
+                </Polyline>
+              ))}
 
               {/* 2. หมุดจุดซ่อมที่ดำเนินการแล้ว (สีเขียวขนาดเล็ก) */}
               {showCompletedMarkers && filteredCompletedJobs.map((job, idx) => {
@@ -1928,12 +2566,68 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
+              {/* 3.5 เลเยอร์ตำแหน่งประตูน้ำจากไฟล์ B5522027_VALVE.gpkg */}
+              {showValves && valves.map((valve) => (
+                <Marker
+                  key={valve.id}
+                  position={[valve.lat, valve.lng]}
+                  icon={valveIcon}
+                >
+                  <Popup>
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                      <div className="flex items-center justify-between gap-2 border-b pb-1">
+                        <span className="font-bold text-sky-800">{valve.title}</span>
+                        <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                          ประตูน้ำ
+                        </span>
+                      </div>
+                      {Object.entries(valve.attrs || {}).slice(0, 6).map(([k, v]) => (
+                        <p key={k} className="text-[11px] text-slate-600">
+                          <strong>{k}:</strong> {v}
+                        </p>
+                      ))}
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        {valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}
+                      </p>
+                    </div>
+                  </Popup>
+                </Marker>
+              ))}
+
+              {/* 4. เลเยอร์จุดดับเพลิงจากไฟล์ B5522027_FIREHYDRANT.gpkg */}
+              {showFireHydrants && fireHydrants.map((hydrant) => (
+                <Marker
+                  key={hydrant.id}
+                  position={[hydrant.lat, hydrant.lng]}
+                  icon={fireHydrantIcon}
+                >
+                  <Popup>
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                      <div className="flex items-center justify-between gap-2 border-b pb-1">
+                        <span className="font-bold text-orange-700">{hydrant.title}</span>
+                        <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                          จุดดับเพลิง
+                        </span>
+                      </div>
+                      {Object.entries(hydrant.attrs || {}).slice(0, 5).map(([k, v]) => (
+                        <p key={k} className="text-[11px] text-slate-600">
+                          <strong>{k}:</strong> {v}
+                        </p>
+                      ))}
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        {hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}
+                      </p>
+                    </div>
+                  </Popup>
+                </Marker>
+              ))}
+
               {/* 📊 Popup รายงานปริมาณน้ำสูญเสียสะสม */}
               {clickedReport && (
                 <Popup position={clickedReport.position} onClose={() => setClickedReport(null)}>
                   <div className="p-1.5 min-w-[260px] font-sans text-slate-800 space-y-2">
                     <div className="border-b border-slate-200 pb-1">
-                      <span 
+                      <span
                         className="text-[10px] font-bold text-white px-2 py-0.5 rounded"
                         style={{ backgroundColor: clickedReport.color }}
                       >
