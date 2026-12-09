@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup, Tooltip, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import initSqlJs from 'sql.js';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
-import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save, Flame, GitBranch, Sliders } from 'lucide-react';
+import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save, Flame, GitBranch, Sliders, Camera, Trash2 } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
@@ -18,12 +19,16 @@ const FIREHYDRANT_GPKG_URL = "/B5522027_FIREHYDRANT.gpkg";
 const PIPE_GPKG_URL = "/B5522027_PIPE.gpkg";
 const VALVE_GPKG_URL = "/B5522027_VALVE.gpkg";
 
+// 🖼️ พาธรูปสัญลักษณ์จุดดับเพลิงและประตูน้ำในโฟลเดอร์ public/
+const FIREHYDRANT_ICON_URL = "/Firehydrant100.png";
+const VALVE_ICON_URL = "/Valve1.png";
+
 // 📍 จุดศูนย์กลางแผนที่เริ่มต้นที่จังหวัดนครพนม
 const defaultCenter = [17.4157, 104.7877];
 
 const ZONE_PALETTE = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0891b2', '#4f46e5', '#65a30d'];
 
-// 📋 รายการรหัสและชื่อ DMA / MM ตามภาพที่ส่งมา
+// 📋 รายการรหัสและชื่อ DMA / MM
 const OFFICIAL_DMA_ENTRIES = [
   { code: 'MM-01-01', area: 'โรงกรองน้ำ กปภ.สาขานครพนม', label: 'MM-01-01 : โรงกรองน้ำ กปภ.สาขานครพนม' },
   { code: 'DMA-04', area: 'ถนนหลังโรงพยาบาล', label: 'DMA-04 : ถนนหลังโรงพยาบาล' },
@@ -73,14 +78,45 @@ const getJobUniqueKey = (job, fallbackIdx = 0) => {
   return String(job?.JobID || job?.jobId || job?.receivedNo || job?.id || job?.sheetRowKey || `job-${fallbackIdx}`);
 };
 
-// แยกชื่อทีมหลัก และรายการเบอร์โทรที่ถูกต้องออกจากข้อความทีมซ่อม
+const toBangkokDateStr = (dateObj) => {
+  if (!dateObj || isNaN(dateObj.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dateObj);
+  const y = parts.find(p => p.type === 'year')?.value || '';
+  const m = parts.find(p => p.type === 'month')?.value || '';
+  const d = parts.find(p => p.type === 'day')?.value || '';
+  return `${y}-${m}-${d}`;
+};
+
+const toBangkokDateTimeLocalStr = (dateObj) => {
+  if (!dateObj || isNaN(dateObj.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(dateObj);
+  const y = parts.find(p => p.type === 'year')?.value || '';
+  const m = parts.find(p => p.type === 'month')?.value || '';
+  const d = parts.find(p => p.type === 'day')?.value || '';
+  const h = parts.find(p => p.type === 'hour')?.value || '00';
+  const min = parts.find(p => p.type === 'minute')?.value || '00';
+  return `${y}-${m}-${d}T${h}:${min}`;
+};
+
 const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
   const combinedInput = `${String(rawText || '')} ${String(extraPhone || '')}`.trim();
   if (!combinedInput || combinedInput === '-') {
     return { baseName: '', phones: [] };
   }
 
-  // ดึงเบอร์โทรที่อยู่ในวงเล็บหรือรูปแบบเบอร์โทรไทย/มือถือ
   const phones = [];
   const seenPhones = new Set();
   const addPhone = (rawPhone) => {
@@ -91,7 +127,6 @@ const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
     }
   };
 
-  // ดึงเลขในวงเล็บก่อน เช่น (0962922033) หรือ (096-292-2033)
   const parenMatches = combinedInput.match(/\(([^()]*)\)/g) || [];
   parenMatches.forEach((p) => {
     const inner = p.slice(1, -1).trim();
@@ -100,11 +135,9 @@ const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
     }
   });
 
-  // ดึงเบอร์โทรนอกวงเล็บเพิ่มเติม
   const rawPhoneMatches = combinedInput.match(/\b0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}\b/g) || [];
   rawPhoneMatches.forEach((m) => addPhone(m));
 
-  // ล้างวงเล็บว่าง เช่น (-), (.), () และเบอร์โทรออก เพื่อหาชื่อทีมหลัก
   const baseName = combinedInput
     .replace(/\((?:\s*[-–—.,/\\]*\s*)\)/g, ' ')
     .replace(/\(\s*0\d[\d\s\-]{6,14}\s*\)/g, ' ')
@@ -115,7 +148,6 @@ const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
   return { baseName, phones };
 };
 
-// 📊 ดึงข้อมูลแถวจากชีต Teams ผ่าน Google Apps Script Web App (?action=teams) ก่อน แล้วสำรองด้วย Google Visualization API
 const fetchTeamsFromGoogleSheet = async () => {
   try {
     const appRes = await fetch(`${WEB_APP_URL}?action=teams`, { cache: 'no-store' });
@@ -179,12 +211,7 @@ const fetchTeamsFromGoogleSheet = async () => {
 
     if (!teamName || teamName.toLowerCase() === 'teamname') return;
 
-    list.push({
-      teamName,
-      position,
-      phone,
-      role
-    });
+    list.push({ teamName, position, phone, role });
   });
 
   return list;
@@ -208,7 +235,6 @@ const OFFICIAL_DMA_BY_CODE = OFFICIAL_DMA_ENTRIES.reduce((acc, item) => {
   return acc;
 }, {});
 
-// 🔧 แปลงรหัสให้อยู่ในรูปมาตรฐานตามภาพ เช่น DMA01 -> DMA-01, MM0101 -> MM-01-01
 const normalizeCodeForMatch = (rawStr) => {
   if (!rawStr) return '';
   const cleaned = String(rawStr)
@@ -221,8 +247,7 @@ const normalizeCodeForMatch = (rawStr) => {
 
   const rwmMatch = cleaned.match(/^RWM-?0*(\d+)$/);
   if (rwmMatch) {
-    const code = `RWM-${rwmMatch[1].padStart(2, '0')}`;
-    return OFFICIAL_DMA_BY_CODE[code] ? code : code;
+    return `RWM-${rwmMatch[1].padStart(2, '0')}`;
   }
 
   const dmaMatch = cleaned.match(/^(P3-)?DMA-?0*(\d+)(?:-(.+))?$/);
@@ -233,7 +258,6 @@ const normalizeCodeForMatch = (rawStr) => {
     const code = `${prefix}-${num}${sub}`;
     if (OFFICIAL_DMA_BY_CODE[code]) return code;
 
-    // ลองแบบคงเลขศูนย์หน้าส่วนย่อย เช่น 01
     const rawSub = dmaMatch[3] ? `-${dmaMatch[3]}` : '';
     const codeWithRawSub = `${prefix}-${num}${rawSub}`;
     return OFFICIAL_DMA_BY_CODE[codeWithRawSub] ? codeWithRawSub : code;
@@ -245,14 +269,12 @@ const normalizeCodeForMatch = (rawStr) => {
     const p1 = mmMatch[2];
     const p2 = mmMatch[3] ? `-${mmMatch[3]}` : '';
     const p3 = mmMatch[4] ? `-${mmMatch[4]}` : '';
-    const code = `${prefix}-${p1}${p2}${p3}`;
-    return OFFICIAL_DMA_BY_CODE[code] ? code : code;
+    return `${prefix}-${p1}${p2}${p3}`;
   }
 
   return cleaned;
 };
 
-// 🏷️ จับคู่ข้อมูลจากแถวของไฟล์ .gpkg ให้เป็นรหัสและชื่อตามภาพ
 const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
   const attrTexts = [];
   rowValues.forEach((val, cIdx) => {
@@ -263,18 +285,13 @@ const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
     }
   });
 
-  // 0. ตรวจสอบรหัส/ชื่อที่กำหนดให้เปลี่ยนเป็นพิเศษก่อน
   for (const text of attrTexts) {
     const overridden = applyCustomZoneOverride(text);
     if (overridden !== text) {
-      return {
-        code: text,
-        label: overridden
-      };
+      return { code: text, label: overridden };
     }
   }
 
-  // 1. ค้นหารหัส DMA / MM / P3 / RWM ในทุกคอลัมน์ของแถว
   for (const text of attrTexts) {
     const codeTokenMatch = text.match(/\b((?:P3-)?(?:DMA|MM|RWM)[\s_-]*\d+(?:[\s_-]*\d+)*)\b/i);
     if (codeTokenMatch) {
@@ -297,7 +314,6 @@ const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
     }
   }
 
-  // 2. ค้นหาจากชื่อพื้นที่ที่ตรงกับรายการในภาพ
   for (const text of attrTexts) {
     const cleanText = text.replace(/\s+/g, '');
     const matchedEntry = OFFICIAL_DMA_ENTRIES.find((entry) => {
@@ -312,7 +328,6 @@ const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
     }
   }
 
-  // 3. หากใน .gpkg มีเฉพาะข้อความชื่อพื้นที่อื่นๆ
   const meaningfulText = attrTexts.find((t) => !/^\d+$/.test(t));
   if (meaningfulText) {
     return {
@@ -321,7 +336,6 @@ const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
     };
   }
 
-  // 4. ใช้ลำดับตามรายการรหัสในภาพแทนการแสดงเลข 1, 2, 3 เปล่าๆ
   const fallbackEntry = OFFICIAL_DMA_ENTRIES[rowIndex % OFFICIAL_DMA_ENTRIES.length];
   return {
     code: fallbackEntry.code,
@@ -329,7 +343,7 @@ const resolveZoneLabelFromRow = (rowValues, columns, geomIdx, rowIndex) => {
   };
 };
 
-// 🔴 Custom Marker สีแดงขนาดเล็ก (จุดซ่อมที่รอดำเนินการ / ยังไม่ได้ปิดงาน)
+// 🔴 Custom Marker สีแดงขนาดเล็ก (จุดซ่อมที่รอดำเนินการ)
 const smallRedDotIcon = L.divIcon({
   className: 'custom-red-dot',
   html: `<div style="width: 12px; height: 12px; background-color: #ef4444; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 4px rgba(0,0,0,0.3);"></div>`,
@@ -337,7 +351,7 @@ const smallRedDotIcon = L.divIcon({
   iconAnchor: [6, 6]
 });
 
-// 🟢 Custom Marker สีเขียวขนาดเล็ก (จุดซ่อมที่ดำเนินการแล้ว / ปิดงานแล้ว)
+// 🟢 Custom Marker สีเขียวขนาดเล็ก (จุดซ่อมที่ดำเนินการแล้ว)
 const smallGreenDotIcon = L.divIcon({
   className: 'custom-green-dot',
   html: `<div style="width: 12px; height: 12px; background-color: #10b981; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 4px rgba(0,0,0,0.3);"></div>`,
@@ -345,23 +359,25 @@ const smallGreenDotIcon = L.divIcon({
   iconAnchor: [6, 6]
 });
 
-// 🟠 Custom Marker จุดดับเพลิง (Fire Hydrant)
-const fireHydrantIcon = L.divIcon({
-  className: 'custom-fire-hydrant-pin',
-  html: `<div style="width: 18px; height: 18px; background-color: #ea580c; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 6px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; color: #ffffff; font-size: 10px; font-weight: 700;">H</div>`,
-  iconSize: [18, 18],
-  iconAnchor: [9, 9]
+// 🔥 Custom Marker จุดดับเพลิงขนาดเล็กลงอีกครึ่งหนึ่ง (8x8 px)
+const fireHydrantIcon = L.icon({
+  iconUrl: FIREHYDRANT_ICON_URL,
+  iconSize: [8, 8],
+  iconAnchor: [4, 4],
+  popupAnchor: [0, -4],
+  className: 'custom-fire-hydrant-img'
 });
 
-// 🩵 Custom Marker ตำแหน่งประตูน้ำ (Valve)
-const valveIcon = L.divIcon({
-  className: 'custom-valve-pin',
-  html: `<div style="width: 18px; height: 18px; background-color: #0284c7; border: 2px solid #ffffff; border-radius: 4px; transform: rotate(45deg); box-shadow: 0 2px 6px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center;"><span style="transform: rotate(-45deg); color: #ffffff; font-size: 9px; font-weight: 800; line-height: 1;">V</span></div>`,
-  iconSize: [18, 18],
-  iconAnchor: [9, 9]
+// 🚰 Custom Marker ตำแหน่งประตูน้ำขนาดเล็กลงอีกครึ่งหนึ่ง (8x8 px)
+const valveIcon = L.icon({
+  iconUrl: VALVE_ICON_URL,
+  iconSize: [8, 8],
+  iconAnchor: [4, 4],
+  popupAnchor: [0, -4],
+  className: 'custom-valve-img'
 });
 
-// 🎨 กำหนดสีและความหนาของเส้นแนวท่อโดยใช้ sizeId (ขนาด 100-110 เป็นสีเหลือง #eab308)
+// 🎨 กำหนดสีและความหนาของเส้นแนวท่อโดยใช้ sizeId
 const getPipeStyleBySizeId = (rawSizeId, fallbackRawSize = '') => {
   const key = String(rawSizeId ?? '').trim();
 
@@ -416,7 +432,6 @@ const getPipeStyleBySizeId = (rawSizeId, fallbackRawSize = '') => {
   return { color: '#64748b', weight: 3, opacity: 0.85 };
 };
 
-// 🕒 แปลงวันที่/เวลา เป็นรูปแบบวันเวลาไทยเต็ม (เช่น 17 พฤศจิกายน 2569 เวลา 14.38 น.)
 const formatThaiDateTime = (rawDate) => {
   if (!rawDate || rawDate === '-') return '-';
   let dateObj = null;
@@ -462,7 +477,6 @@ const formatThaiDateTime = (rawDate) => {
   return `${day} ${thaiMonthsFull[monthIdx]} ${yearBE} เวลา ${hour}.${minute} น.`;
 };
 
-// 📍 หาจุดกึ่งกลางของ Polygon เพื่อวางป๊อบอัพลอยประจำพื้นที่
 const getPolygonCentroid = (paths) => {
   if (!Array.isArray(paths) || paths.length === 0) return defaultCenter;
   let latSum = 0;
@@ -478,7 +492,6 @@ const getPolygonCentroid = (paths) => {
   return count > 0 ? [latSum / count, lngSum / count] : defaultCenter;
 };
 
-// 📐 ตรวจสอบพิกัดใน Polygon (Ray-Casting)
 const isPointInPolygon = (point, polygonPaths) => {
   const x = point.lat;
   const y = point.lng;
@@ -492,7 +505,6 @@ const isPointInPolygon = (point, polygonPaths) => {
   return inside;
 };
 
-// 💧 คำนวณอัตราการไหลสูญเสียต่อวัน (ลบ.ม./วัน) ที่แรงดันตามพื้นที่ (รูรั่ว 2%)
 const calculateDailyFlowRate = (sizeMm, pressureBar) => {
   if (!sizeMm || isNaN(sizeMm) || sizeMm <= 0) return 0;
   const pipeRadiusM = (sizeMm / 1000) / 2;
@@ -505,18 +517,63 @@ const calculateDailyFlowRate = (sizeMm, pressureBar) => {
   return flowRateM3PerSec * 86400;
 };
 
-// 🧩 แปลง GeoPackage Binary Geometry (WKB) เป็นอาร์เรย์ของ Polygon ([ [lat, lng], ... ])
-const parseGeoPackageGeometry = (blob) => {
-  if (!blob || blob.length < 8) return [];
+// 🚿 คำนวณปริมาณน้ำระบายตะกอนตามหลักชลศาสตร์ (Orifice Discharge: Q = Cd * A * sqrt(2 * dP / rho), V = Q * t)
+const calculateFlushVolumeM3 = ({ startTimeStr, endTimeStr, pressureBar, orificeDiameterMm = 65, dischargeCoeff = 0.62 }) => {
+  const startMs = new Date(startTimeStr).getTime();
+  const endMs = new Date(endTimeStr).getTime();
+  const pressure = parseFloat(pressureBar);
+  const diaMm = parseFloat(orificeDiameterMm);
+  const cd = parseFloat(dischargeCoeff);
+
+  if (
+    isNaN(startMs) ||
+    isNaN(endMs) ||
+    endMs <= startMs ||
+    isNaN(pressure) ||
+    pressure <= 0 ||
+    isNaN(diaMm) ||
+    diaMm <= 0 ||
+    isNaN(cd) ||
+    cd <= 0
+  ) {
+    return {
+      durationSeconds: 0,
+      durationMinutes: 0,
+      flowRateM3PerSec: 0,
+      flowRateM3PerHr: 0,
+      volumeM3: 0,
+      isValid: false
+    };
+  }
+
+  const durationSeconds = (endMs - startMs) / 1000;
+  const durationMinutes = durationSeconds / 60;
+  const radiusM = (diaMm / 1000) / 2;
+  const areaM2 = Math.PI * radiusM * radiusM;
+  const deltaPPa = pressure * 100000;
+  const waterDensityKgPerM3 = 1000;
+  const velocityMPerSec = Math.sqrt((2 * deltaPPa) / waterDensityKgPerM3);
+  const flowRateM3PerSec = cd * areaM2 * velocityMPerSec;
+  const volumeM3 = flowRateM3PerSec * durationSeconds;
+
+  return {
+    durationSeconds,
+    durationMinutes,
+    flowRateM3PerSec,
+    flowRateM3PerHr: flowRateM3PerSec * 3600,
+    volumeM3,
+    isValid: true
+  };
+};
+
+const createWkbReader = (blob) => {
   let offset = 0;
-  let flags = 0;
   if (blob[0] === 0x47 && blob[1] === 0x50) {
-    flags = blob[3];
+    const flags = blob[3];
     const envelopeType = (flags >> 1) & 0x07;
     const envelopeSizes = [0, 32, 48, 48, 64];
     offset = 8 + (envelopeSizes[envelopeType] || 0);
   }
-
   const view = new DataView(blob.buffer, blob.byteOffset + offset, blob.byteLength - offset);
   let pos = 0;
 
@@ -532,42 +589,46 @@ const parseGeoPackageGeometry = (blob) => {
     return val;
   };
 
-  const parseWkbGeometry = () => {
-    if (pos + 5 > view.byteLength) return [];
-    const byteOrder = view.getUint8(pos);
-    pos += 1;
-    const littleEndian = byteOrder === 1;
-    let wkbType = readUint32(littleEndian);
-    if (wkbType >= 1000 && wkbType < 2000) wkbType -= 1000;
-    else if (wkbType >= 2000 && wkbType < 3000) wkbType -= 2000;
-    else if (wkbType >= 3000 && wkbType < 4000) wkbType -= 3000;
-    else if (wkbType > 0x20000000) wkbType &= 0xff;
+  const normalizeWkbType = (rawType) => {
+    if (rawType >= 1000 && rawType < 2000) return rawType - 1000;
+    if (rawType >= 2000 && rawType < 3000) return rawType - 2000;
+    if (rawType >= 3000 && rawType < 4000) return rawType - 3000;
+    if (rawType > 0x20000000) return rawType & 0xff;
+    return rawType;
+  };
 
+  return { view, getPos: () => pos, hasBytes: (n) => pos + n <= view.byteLength, readUint8: () => view.getUint8(pos++), readUint32, readDouble, normalizeWkbType };
+};
+
+const parseGeoPackageGeometry = (blob) => {
+  if (!blob || blob.length < 8) return [];
+  const r = createWkbReader(blob);
+
+  const parseWkbGeometry = () => {
+    if (!r.hasBytes(5)) return [];
+    const littleEndian = r.readUint8() === 1;
+    const wkbType = r.normalizeWkbType(r.readUint32(littleEndian));
     const polygons = [];
 
     if (wkbType === 3) {
-      const numRings = readUint32(littleEndian);
-      for (let r = 0; r < numRings; r++) {
-        const numPoints = readUint32(littleEndian);
+      const numRings = r.readUint32(littleEndian);
+      for (let ringIdx = 0; ringIdx < numRings; ringIdx++) {
+        const numPoints = r.readUint32(littleEndian);
         const ring = [];
-        for (let p = 0; p < numPoints; p++) {
-          const x = readDouble(littleEndian); // lng
-          const y = readDouble(littleEndian); // lat
-          if (!isNaN(y) && !isNaN(x)) {
-            ring.push([y, x]);
-          }
+        for (let ptIdx = 0; ptIdx < numPoints; ptIdx++) {
+          if (!r.hasBytes(16)) break;
+          const x = r.readDouble(littleEndian);
+          const y = r.readDouble(littleEndian);
+          if (!isNaN(y) && !isNaN(x)) ring.push([y, x]);
         }
-        if (ring.length > 0 && r === 0) {
-          polygons.push(ring);
-        }
+        if (ring.length > 0 && ringIdx === 0) polygons.push(ring);
       }
     } else if (wkbType === 6) {
-      const numPolygons = readUint32(littleEndian);
+      const numPolygons = r.readUint32(littleEndian);
       for (let i = 0; i < numPolygons; i++) {
         polygons.push(...parseWkbGeometry());
       }
     }
-
     return polygons;
   };
 
@@ -579,55 +640,24 @@ const parseGeoPackageGeometry = (blob) => {
   }
 };
 
-// 🧩 แปลง GeoPackage Binary Geometry (WKB) เป็นอาร์เรย์ของพิกัดจุด [lat, lng]
 const parseGeoPackagePoint = (blob) => {
   if (!blob || blob.length < 8) return [];
-  let offset = 0;
-  let flags = 0;
-  if (blob[0] === 0x47 && blob[1] === 0x50) {
-    flags = blob[3];
-    const envelopeType = (flags >> 1) & 0x07;
-    const envelopeSizes = [0, 32, 48, 48, 64];
-    offset = 8 + (envelopeSizes[envelopeType] || 0);
-  }
-
-  const view = new DataView(blob.buffer, blob.byteOffset + offset, blob.byteLength - offset);
-  let pos = 0;
-
-  const readUint32 = (littleEndian) => {
-    const val = view.getUint32(pos, littleEndian);
-    pos += 4;
-    return val;
-  };
-
-  const readDouble = (littleEndian) => {
-    const val = view.getFloat64(pos, littleEndian);
-    pos += 8;
-    return val;
-  };
+  const r = createWkbReader(blob);
 
   const parseWkbPoint = () => {
-    if (pos + 5 > view.byteLength) return [];
-    const byteOrder = view.getUint8(pos);
-    pos += 1;
-    const littleEndian = byteOrder === 1;
-    let wkbType = readUint32(littleEndian);
-    if (wkbType >= 1000 && wkbType < 2000) wkbType -= 1000;
-    else if (wkbType >= 2000 && wkbType < 3000) wkbType -= 2000;
-    else if (wkbType >= 3000 && wkbType < 4000) wkbType -= 3000;
-    else if (wkbType > 0x20000000) wkbType &= 0xff;
-
+    if (!r.hasBytes(5)) return [];
+    const littleEndian = r.readUint8() === 1;
+    const wkbType = r.normalizeWkbType(r.readUint32(littleEndian));
     const points = [];
+
     if (wkbType === 1) {
-      if (pos + 16 <= view.byteLength) {
-        const x = readDouble(littleEndian); // lng
-        const y = readDouble(littleEndian); // lat
-        if (!isNaN(y) && !isNaN(x)) {
-          points.push([y, x]);
-        }
+      if (r.hasBytes(16)) {
+        const x = r.readDouble(littleEndian);
+        const y = r.readDouble(littleEndian);
+        if (!isNaN(y) && !isNaN(x)) points.push([y, x]);
       }
     } else if (wkbType === 4) {
-      const numPoints = readUint32(littleEndian);
+      const numPoints = r.readUint32(littleEndian);
       for (let i = 0; i < numPoints; i++) {
         points.push(...parseWkbPoint());
       }
@@ -643,61 +673,28 @@ const parseGeoPackagePoint = (blob) => {
   }
 };
 
-// 🧩 แปลง GeoPackage Binary Geometry (WKB) เป็นอาร์เรย์ของเส้น [ [lat, lng], ... ]
 const parseGeoPackageLineString = (blob) => {
   if (!blob || blob.length < 8) return [];
-  let offset = 0;
-  let flags = 0;
-  if (blob[0] === 0x47 && blob[1] === 0x50) {
-    flags = blob[3];
-    const envelopeType = (flags >> 1) & 0x07;
-    const envelopeSizes = [0, 32, 48, 48, 64];
-    offset = 8 + (envelopeSizes[envelopeType] || 0);
-  }
-
-  const view = new DataView(blob.buffer, blob.byteOffset + offset, blob.byteLength - offset);
-  let pos = 0;
-
-  const readUint32 = (littleEndian) => {
-    const val = view.getUint32(pos, littleEndian);
-    pos += 4;
-    return val;
-  };
-
-  const readDouble = (littleEndian) => {
-    const val = view.getFloat64(pos, littleEndian);
-    pos += 8;
-    return val;
-  };
+  const r = createWkbReader(blob);
 
   const parseWkbLine = () => {
-    if (pos + 5 > view.byteLength) return [];
-    const byteOrder = view.getUint8(pos);
-    pos += 1;
-    const littleEndian = byteOrder === 1;
-    let wkbType = readUint32(littleEndian);
-    if (wkbType >= 1000 && wkbType < 2000) wkbType -= 1000;
-    else if (wkbType >= 2000 && wkbType < 3000) wkbType -= 2000;
-    else if (wkbType >= 3000 && wkbType < 4000) wkbType -= 3000;
-    else if (wkbType > 0x20000000) wkbType &= 0xff;
-
+    if (!r.hasBytes(5)) return [];
+    const littleEndian = r.readUint8() === 1;
+    const wkbType = r.normalizeWkbType(r.readUint32(littleEndian));
     const lines = [];
+
     if (wkbType === 2) {
-      const numPoints = readUint32(littleEndian);
+      const numPoints = r.readUint32(littleEndian);
       const line = [];
-      for (let p = 0; p < numPoints; p++) {
-        if (pos + 16 > view.byteLength) break;
-        const x = readDouble(littleEndian); // lng
-        const y = readDouble(littleEndian); // lat
-        if (!isNaN(y) && !isNaN(x)) {
-          line.push([y, x]);
-        }
+      for (let ptIdx = 0; ptIdx < numPoints; ptIdx++) {
+        if (!r.hasBytes(16)) break;
+        const x = r.readDouble(littleEndian);
+        const y = r.readDouble(littleEndian);
+        if (!isNaN(y) && !isNaN(x)) line.push([y, x]);
       }
-      if (line.length >= 2) {
-        lines.push(line);
-      }
+      if (line.length >= 2) lines.push(line);
     } else if (wkbType === 5) {
-      const numLines = readUint32(littleEndian);
+      const numLines = r.readUint32(littleEndian);
       for (let i = 0; i < numLines; i++) {
         lines.push(...parseWkbLine());
       }
@@ -713,18 +710,14 @@ const parseGeoPackageLineString = (blob) => {
   }
 };
 
-// 📦 โหลดขอบเขต DMA จากไฟล์ B5522027_DMA_BOUNDARY.gpkg
-const loadDmaBoundariesFromGpkg = async (url) => {
+const withGpkgDatabase = async (url, labelDescription, extractRows) => {
   const response = await fetch(url, { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
   }
 
   const buffer = await response.arrayBuffer();
-  const SQL = await initSqlJs({
-    locateFile: () => sqlWasmUrl
-  });
-
+  const SQL = await initSqlJs({ locateFile: () => sqlWasmUrl });
   const db = new SQL.Database(new Uint8Array(buffer));
 
   try {
@@ -733,7 +726,7 @@ const loadDmaBoundariesFromGpkg = async (url) => {
     );
     const tableName = contentsRes?.[0]?.values?.[0]?.[0];
     if (!tableName) {
-      throw new Error("ไม่พบตารางข้อมูลเชิงพื้นที่ (features) ในไฟล์ .gpkg");
+      throw new Error(`ไม่พบตารางข้อมูล${labelDescription} (features) ในไฟล์ .gpkg`);
     }
 
     const geomColRes = db.exec(
@@ -746,11 +739,29 @@ const loadDmaBoundariesFromGpkg = async (url) => {
 
     const { columns, values } = rowsRes[0];
     const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
+    return extractRows({ columns, values, geomIdx });
+  } finally {
+    db.close();
+  }
+};
 
+const extractFeatureAttrs = (row, columns, geomIdx) => {
+  const attrs = {};
+  columns.forEach((colName, cIdx) => {
+    if (cIdx === geomIdx) return;
+    const val = row[cIdx];
+    if (val !== null && val !== undefined && String(val).trim() !== '') {
+      attrs[colName] = String(val).trim();
+    }
+  });
+  return attrs;
+};
+
+const loadDmaBoundariesFromGpkg = (url) =>
+  withGpkgDatabase(url, 'เชิงพื้นที่', ({ columns, values, geomIdx }) => {
     const zones = [];
     values.forEach((row, idx) => {
-      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
-      const rings = parseGeoPackageGeometry(geomBlob);
+      const rings = parseGeoPackageGeometry(geomIdx >= 0 ? row[geomIdx] : null);
       const resolved = resolveZoneLabelFromRow(row, columns, geomIdx, idx);
       const color = ZONE_PALETTE[idx % ZONE_PALETTE.length];
 
@@ -768,266 +779,344 @@ const loadDmaBoundariesFromGpkg = async (url) => {
         }
       });
     });
-
     return zones;
-  } finally {
-    db.close();
-  }
-};
-
-// 📦 โหลดจุดดับเพลิงจากไฟล์ B5522027_FIREHYDRANT.gpkg
-const loadFireHydrantsFromGpkg = async (url) => {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) {
-    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  const SQL = await initSqlJs({
-    locateFile: () => sqlWasmUrl
   });
 
-  const db = new SQL.Database(new Uint8Array(buffer));
-
-  try {
-    const contentsRes = db.exec(
-      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
-    );
-    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
-    if (!tableName) {
-      throw new Error("ไม่พบตารางข้อมูลจุดดับเพลิง (features) ในไฟล์ .gpkg");
-    }
-
-    const geomColRes = db.exec(
-      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
-    );
-    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
-
-    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
-    if (!rowsRes || rowsRes.length === 0) return [];
-
-    const { columns, values } = rowsRes[0];
-    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
-
+const loadFireHydrantsFromGpkg = (url) =>
+  withGpkgDatabase(url, 'จุดดับเพลิง', ({ columns, values, geomIdx }) => {
     const hydrants = [];
     values.forEach((row, rowIdx) => {
-      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
-      const coordsList = parseGeoPackagePoint(geomBlob);
-
-      const attrs = {};
-      columns.forEach((colName, cIdx) => {
-        if (cIdx === geomIdx) return;
-        const val = row[cIdx];
-        if (val !== null && val !== undefined && String(val).trim() !== '') {
-          attrs[colName] = String(val).trim();
-        }
-      });
-
-      const title =
-        attrs.name ||
-        attrs.NAME ||
-        attrs.label ||
-        attrs.LABEL ||
-        attrs.code ||
-        attrs.CODE ||
-        attrs.id ||
-        attrs.ID ||
-        `จุดดับเพลิง #${rowIdx + 1}`;
+      const coordsList = parseGeoPackagePoint(geomIdx >= 0 ? row[geomIdx] : null);
+      const attrs = extractFeatureAttrs(row, columns, geomIdx);
+      const hydrantCode = attrs.code || attrs.CODE || attrs.id || attrs.ID || attrs.hydrant_id || attrs.HYDRANT_ID || attrs.name || attrs.NAME || `FH-${String(rowIdx + 1).padStart(3, '0')}`;
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || hydrantCode;
 
       coordsList.forEach(([lat, lng], ptIdx) => {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-          hydrants.push({
-            id: `hydrant-${rowIdx}-${ptIdx}`,
-            title,
-            lat,
-            lng,
-            attrs
-          });
+          hydrants.push({ id: `hydrant-${rowIdx}-${ptIdx}`, hydrantCode, title, lat, lng, attrs });
         }
       });
     });
-
     return hydrants;
-  } finally {
-    db.close();
-  }
-};
-
-// 📦 โหลดเส้นแนวท่อจากไฟล์ B5522027_PIPE.gpkg
-const loadPipesFromGpkg = async (url) => {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) {
-    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  const SQL = await initSqlJs({
-    locateFile: () => sqlWasmUrl
   });
 
-  const db = new SQL.Database(new Uint8Array(buffer));
-
-  try {
-    const contentsRes = db.exec(
-      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
-    );
-    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
-    if (!tableName) {
-      throw new Error("ไม่พบตารางข้อมูลเส้นแนวท่อ (features) ในไฟล์ .gpkg");
-    }
-
-    const geomColRes = db.exec(
-      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
-    );
-    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
-
-    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
-    if (!rowsRes || rowsRes.length === 0) return [];
-
-    const { columns, values } = rowsRes[0];
-    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
-
+const loadPipesFromGpkg = (url) =>
+  withGpkgDatabase(url, 'เส้นแนวท่อ', ({ columns, values, geomIdx }) => {
     const pipes = [];
     values.forEach((row, rowIdx) => {
-      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
-      const lines = parseGeoPackageLineString(geomBlob);
-
-      const attrs = {};
-      columns.forEach((colName, cIdx) => {
-        if (cIdx === geomIdx) return;
-        const val = row[cIdx];
-        if (val !== null && val !== undefined && String(val).trim() !== '') {
-          attrs[colName] = String(val).trim();
-        }
-      });
-
-      const sizeIdVal =
-        attrs.sizeId ??
-        attrs.sizeID ??
-        attrs.SIZEID ??
-        attrs.size_id ??
-        attrs.SIZE_ID ??
-        '';
-
-      const sizeVal =
-        sizeIdVal ||
-        attrs.size ||
-        attrs.SIZE ||
-        attrs.diameter ||
-        attrs.DIAMETER ||
-        attrs.pipesize ||
-        attrs.PIPESIZE ||
-        attrs.dia ||
-        attrs.DIA ||
-        '';
-
-      const title =
-        attrs.name ||
-        attrs.NAME ||
-        attrs.label ||
-        attrs.LABEL ||
-        (sizeIdVal ? `แนวท่อ sizeId: ${sizeIdVal}` : sizeVal ? `แนวท่อขนาด ${sizeVal}` : `แนวท่อ #${rowIdx + 1}`);
-
+      const lines = parseGeoPackageLineString(geomIdx >= 0 ? row[geomIdx] : null);
+      const attrs = extractFeatureAttrs(row, columns, geomIdx);
+      const sizeIdVal = attrs.sizeId ?? attrs.sizeID ?? attrs.SIZEID ?? attrs.size_id ?? attrs.SIZE_ID ?? '';
+      const sizeVal = sizeIdVal || attrs.size || attrs.SIZE || attrs.diameter || attrs.DIAMETER || attrs.pipesize || attrs.PIPESIZE || attrs.dia || attrs.DIA || '';
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || (sizeIdVal ? `แนวท่อ sizeId: ${sizeIdVal}` : sizeVal ? `แนวท่อขนาด ${sizeVal}` : `แนวท่อ #${rowIdx + 1}`);
       const style = getPipeStyleBySizeId(sizeIdVal, sizeVal);
 
       lines.forEach((positions, lineIdx) => {
         if (Array.isArray(positions) && positions.length >= 2) {
-          pipes.push({
-            id: `pipe-${rowIdx}-${lineIdx}`,
-            title,
-            sizeIdVal,
-            sizeVal,
-            style,
-            positions,
-            attrs
-          });
+          pipes.push({ id: `pipe-${rowIdx}-${lineIdx}`, title, sizeIdVal, sizeVal, style, positions, attrs });
         }
       });
     });
-
     return pipes;
-  } finally {
-    db.close();
-  }
-};
-
-// 📦 โหลดตำแหน่งประตูน้ำจากไฟล์ B5522027_VALVE.gpkg
-const loadValvesFromGpkg = async (url) => {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) {
-    throw new Error(`ไม่พบไฟล์ ${url} (HTTP ${response.status}) — ตรวจสอบว่าวางไฟล์ไว้ที่โฟลเดอร์ public/ แล้ว`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  const SQL = await initSqlJs({
-    locateFile: () => sqlWasmUrl
   });
 
-  const db = new SQL.Database(new Uint8Array(buffer));
-
-  try {
-    const contentsRes = db.exec(
-      "SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
-    );
-    const tableName = contentsRes?.[0]?.values?.[0]?.[0];
-    if (!tableName) {
-      throw new Error("ไม่พบตารางข้อมูลประตูน้ำ (features) ในไฟล์ .gpkg");
-    }
-
-    const geomColRes = db.exec(
-      `SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`
-    );
-    const geomCol = geomColRes?.[0]?.values?.[0]?.[0] || 'geom';
-
-    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
-    if (!rowsRes || rowsRes.length === 0) return [];
-
-    const { columns, values } = rowsRes[0];
-    const geomIdx = columns.findIndex(c => String(c).toLowerCase() === String(geomCol).toLowerCase());
-
+const loadValvesFromGpkg = (url) =>
+  withGpkgDatabase(url, 'ประตูน้ำ', ({ columns, values, geomIdx }) => {
     const valves = [];
     values.forEach((row, rowIdx) => {
-      const geomBlob = geomIdx >= 0 ? row[geomIdx] : null;
-      const coordsList = parseGeoPackagePoint(geomBlob);
-
-      const attrs = {};
-      columns.forEach((colName, cIdx) => {
-        if (cIdx === geomIdx) return;
-        const val = row[cIdx];
-        if (val !== null && val !== undefined && String(val).trim() !== '') {
-          attrs[colName] = String(val).trim();
-        }
-      });
-
-      const title =
-        attrs.name ||
-        attrs.NAME ||
-        attrs.label ||
-        attrs.LABEL ||
-        attrs.code ||
-        attrs.CODE ||
-        attrs.id ||
-        attrs.ID ||
-        `ประตูน้ำ #${rowIdx + 1}`;
+      const coordsList = parseGeoPackagePoint(geomIdx >= 0 ? row[geomIdx] : null);
+      const attrs = extractFeatureAttrs(row, columns, geomIdx);
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || attrs.code || attrs.CODE || attrs.id || attrs.ID || `ประตูน้ำ #${rowIdx + 1}`;
 
       coordsList.forEach(([lat, lng], ptIdx) => {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-          valves.push({
-            id: `valve-${rowIdx}-${ptIdx}`,
-            title,
-            lat,
-            lng,
-            attrs
-          });
+          valves.push({ id: `valve-${rowIdx}-${ptIdx}`, title, lat, lng, attrs });
         }
       });
     });
-
     return valves;
-  } finally {
-    db.close();
-  }
-};
+  });
+
+// 🔥 Component ย่อยสำหรับ Popup จุดดับเพลิง
+function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
+  const defaultPressure = useMemo(() => {
+    const attrPressure = parseFloat(hydrant?.attrs?.pressure ?? hydrant?.attrs?.PRESSURE ?? '');
+    return !isNaN(attrPressure) && attrPressure > 0 ? String(attrPressure) : '1.00';
+  }, [hydrant]);
+
+  const defaultStartTime = useMemo(() => toBangkokDateTimeLocalStr(new Date()), []);
+  const defaultEndTime = useMemo(() => toBangkokDateTimeLocalStr(new Date(Date.now() + 10 * 60 * 1000)), []);
+
+  const coordText = `${hydrant.lat.toFixed(6)}, ${hydrant.lng.toFixed(6)}`;
+
+  const [pressureInput, setPressureInput] = useState(savedLog?.pressure ?? defaultPressure);
+  const [orificeDiaMm, setOrificeDiaMm] = useState(savedLog?.orificeDiameterMm ?? '65');
+  const [flushStartTimeInput, setFlushStartTimeInput] = useState(savedLog?.flushStartTime ?? savedLog?.flushTime ?? defaultStartTime);
+  const [flushEndTimeInput, setFlushEndTimeInput] = useState(savedLog?.flushEndTime ?? defaultEndTime);
+  const [photos, setPhotos] = useState({
+    before: savedLog?.photos?.before ?? null,
+    during: savedLog?.photos?.during ?? null,
+    after: savedLog?.photos?.after ?? null
+  });
+  const [savedNotice, setSavedNotice] = useState('');
+
+  useEffect(() => {
+    if (savedLog) {
+      setPressureInput(savedLog.pressure ?? defaultPressure);
+      setOrificeDiaMm(savedLog.orificeDiameterMm ?? '65');
+      setFlushStartTimeInput(savedLog.flushStartTime ?? savedLog.flushTime ?? defaultStartTime);
+      setFlushEndTimeInput(savedLog.flushEndTime ?? defaultEndTime);
+      setPhotos({
+        before: savedLog.photos?.before ?? null,
+        during: savedLog.photos?.during ?? null,
+        after: savedLog.photos?.after ?? null
+      });
+    }
+  }, [savedLog, defaultPressure, defaultStartTime, defaultEndTime]);
+
+  const calcResult = useMemo(() => {
+    return calculateFlushVolumeM3({
+      startTimeStr: flushStartTimeInput,
+      endTimeStr: flushEndTimeInput,
+      pressureBar: pressureInput,
+      orificeDiameterMm: orificeDiaMm,
+      dischargeCoeff: 0.62
+    });
+  }, [flushStartTimeInput, flushEndTimeInput, pressureInput, orificeDiaMm]);
+
+  const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0.000';
+
+  const handlePhotoChange = (stageKey, e) => {
+    e.stopPropagation();
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPhotos((prev) => ({
+        ...prev,
+        [stageKey]: {
+          name: file.name,
+          dataUrl: String(reader.result || '')
+        }
+      }));
+      setSavedNotice('');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemovePhoto = (stageKey, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPhotos((prev) => ({
+      ...prev,
+      [stageKey]: null
+    }));
+    setSavedNotice('');
+  };
+
+  const handleSaveClick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const record = {
+      hydrantId: hydrant.id,
+      hydrantCode: hydrant.hydrantCode,
+      coordinates: coordText,
+      lat: hydrant.lat,
+      lng: hydrant.lng,
+      pressure: pressureInput,
+      orificeDiameterMm: orificeDiaMm,
+      flushStartTime: flushStartTimeInput,
+      flushTime: flushStartTimeInput,
+      flushEndTime: flushEndTimeInput,
+      durationMinutes: calcResult.isValid ? Number(calcResult.durationMinutes.toFixed(2)) : 0,
+      flowRateM3PerHr: calcResult.isValid ? Number(calcResult.flowRateM3PerHr.toFixed(3)) : 0,
+      flushVolume: autoFlushVolumeText,
+      photos,
+      updatedAt: new Date().toISOString()
+    };
+
+    if (typeof onSaveFlushLog === 'function') {
+      onSaveFlushLog(record);
+    }
+    setSavedNotice('บันทึกข้อมูลและรูปภาพเรียบร้อยแล้ว');
+  };
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[300px] max-h-[430px] overflow-y-auto pr-1"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+        <span className="font-bold text-orange-700 text-xs">ข้อมูลจุดดับเพลิง / ระบายตะกอน</span>
+        <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
+          จุดดับเพลิง
+        </span>
+      </div>
+
+      {/* 1. รหัสดับเพลิง */}
+      <div className="space-y-0.5">
+        <label className="block text-[11px] font-bold text-slate-600">1. รหัสดับเพลิง</label>
+        <input
+          type="text"
+          readOnly
+          value={hydrant.hydrantCode}
+          className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-slate-800"
+        />
+      </div>
+
+      {/* 2. พิกัด */}
+      <div className="space-y-0.5">
+        <label className="block text-[11px] font-bold text-slate-600">2. พิกัด</label>
+        <input
+          type="text"
+          readOnly
+          value={coordText}
+          className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono text-slate-700"
+        />
+      </div>
+
+      {/* 3. แรงดัน และขนาดปากจ่าย */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <div className="space-y-0.5">
+          <label className="block text-[11px] font-bold text-slate-600">
+            3. แรงดัน (บาร์)
+          </label>
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            placeholder="เช่น 1.20"
+            value={pressureInput}
+            onChange={(e) => { setPressureInput(e.target.value); setSavedNotice(''); }}
+            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+          />
+        </div>
+        <div className="space-y-0.5">
+          <label className="block text-[11px] font-bold text-slate-600">
+            ปากจ่าย (มม.)
+          </label>
+          <input
+            type="number"
+            step="1"
+            min="1"
+            value={orificeDiaMm}
+            onChange={(e) => { setOrificeDiaMm(e.target.value); setSavedNotice(''); }}
+            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+          />
+        </div>
+      </div>
+
+      {/* 4. เวลาเปิดระบายตะกอน */}
+      <div className="space-y-0.5">
+        <label className="block text-[11px] font-bold text-slate-600">4. เวลาเปิดระบายตะกอน</label>
+        <input
+          type="datetime-local"
+          value={flushStartTimeInput}
+          onChange={(e) => { setFlushStartTimeInput(e.target.value); setSavedNotice(''); }}
+          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+        />
+      </div>
+
+      {/* 5. วันเวลาปิดระบายตะกอน */}
+      <div className="space-y-0.5">
+        <label className="block text-[11px] font-bold text-slate-600">5. วันเวลาปิดระบายตะกอน</label>
+        <input
+          type="datetime-local"
+          value={flushEndTimeInput}
+          onChange={(e) => { setFlushEndTimeInput(e.target.value); setSavedNotice(''); }}
+          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+        />
+      </div>
+
+      {/* 6. ปริมาณน้ำที่ระบายตะกอน (คำนวณอัตโนมัติ) */}
+      <div className="space-y-0.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <label className="font-bold text-slate-600">6. ปริมาณน้ำระบายตะกอน (ลบ.ม.)</label>
+          <span className="text-[10px] font-bold text-blue-600">
+            {calcResult.isValid ? `${calcResult.durationMinutes.toFixed(1)} นาที` : 'ตรวจสอบเวลา'}
+          </span>
+        </div>
+        <input
+          type="text"
+          readOnly
+          value={autoFlushVolumeText}
+          className="w-full bg-blue-50/80 border border-blue-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-blue-800"
+        />
+        {calcResult.isValid && (
+          <p className="text-[10px] text-slate-500 leading-tight">
+            อัตราไหล ~{calcResult.flowRateM3PerHr.toFixed(2)} ลบ.ม./ชม. (สูตร Q = Cd·A·√(2ΔP/ρ), Cd=0.62)
+          </p>
+        )}
+      </div>
+
+      {/* 7. รูปภาพ 3 ช่วง (ก่อน / ระหว่าง / หลังระบายตะกอน) */}
+      <div className="space-y-1.5 pt-1 border-t border-slate-200">
+        <label className="block text-[11px] font-bold text-slate-700">
+          7. ภาพประกอบการระบายตะกอน (ช่วงละ 1 ภาพ)
+        </label>
+        {[
+          { key: 'before', label: 'ก่อนระบายตะกอน' },
+          { key: 'during', label: 'ระหว่างระบายตะกอน' },
+          { key: 'after', label: 'หลังระบายตะกอน' }
+        ].map((stage) => {
+          const currentPhoto = photos[stage.key];
+          return (
+            <div key={stage.key} className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                  <Camera className="w-3 h-3 text-orange-600" />
+                  {stage.label}
+                </span>
+                {currentPhoto && (
+                  <button
+                    type="button"
+                    onClick={(e) => handleRemovePhoto(stage.key, e)}
+                    className="text-[10px] font-bold text-rose-600 hover:text-rose-700 inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" /> ลบ
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => handlePhotoChange(stage.key, e)}
+                onClick={(e) => e.stopPropagation()}
+                className="block w-full text-[10px] text-slate-600 file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 cursor-pointer"
+              />
+
+              {currentPhoto?.dataUrl && (
+                <img
+                  src={currentPhoto.dataUrl}
+                  alt={stage.label}
+                  className="w-full h-20 object-cover rounded border border-slate-200"
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        onClick={handleSaveClick}
+        className="w-full bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+      >
+        <Save className="w-3.5 h-3.5" />
+        บันทึก
+      </button>
+
+      {savedNotice && (
+        <p className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 leading-snug">
+          {savedNotice}
+        </p>
+      )}
+    </div>
+  );
+}
 
 // 🖱️ ดักจับคลิกบนแผนที่
 function MapClickHandler({ onMapClick }) {
@@ -1047,30 +1136,26 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [loadingDma, setLoadingDma] = useState(false);
   const [dmaError, setDmaError] = useState('');
 
-  // 🚒 State สำหรับเลเยอร์จุดดับเพลิง B5522027_FIREHYDRANT.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
   const [fireHydrants, setFireHydrants] = useState([]);
   const [loadingHydrants, setLoadingHydrants] = useState(false);
   const [hydrantsError, setHydrantsError] = useState('');
   const [showFireHydrants, setShowFireHydrants] = useState(false);
   const hasLoadedHydrantsRef = useRef(false);
+  const [hydrantFlushLogs, setHydrantFlushLogs] = useState({});
 
-  // 🚰 State สำหรับเลเยอร์เส้นแนวท่อ B5522027_PIPE.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
   const [pipes, setPipes] = useState([]);
   const [loadingPipes, setLoadingPipes] = useState(false);
   const [pipesError, setPipesError] = useState('');
   const [showPipes, setShowPipes] = useState(false);
   const hasLoadedPipesRef = useRef(false);
 
-  // 🔧 State สำหรับเลเยอร์ตำแหน่งประตูน้ำ B5522027_VALVE.gpkg (ปิดการแสดงและไม่โหลดตอนเปิดหน้าแรกเพื่อความเร็ว)
   const [valves, setValves] = useState([]);
   const [loadingValves, setLoadingValves] = useState(false);
   const [valvesError, setValvesError] = useState('');
   const [showValves, setShowValves] = useState(false);
   const hasLoadedValvesRef = useRef(false);
 
-  // 🔌 เตรียมโครงสร้างค่าแรงดันแต่ละพื้นที่ DMA เพื่อรองรับการอัปเดตแบบ Realtime จาก ESP32 ในอนาคต
-  const [esp32PressuresByZone, setEsp32PressuresByZone] = useState({});
-  // 🎛️ สถานะเปิด/ปิดป๊อบอัพลอยรายพื้นที่ DMA
+  const [esp32PressuresByZone] = useState({});
   const [visibleFloatingZones, setVisibleFloatingZones] = useState({});
   const [zoneSearchQuery, setZoneSearchQuery] = useState('');
   const [reportType, setReportType] = useState('all');
@@ -1078,15 +1163,12 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [endDate, setEndDate] = useState('');
   const [clickedReport, setClickedReport] = useState(null);
 
-  // 📍 พื้นที่ DMA ที่ถูกเลือก + สถานะหน้าต่างใหม่จุดซ่อมที่ยังไม่ดำเนินการ
   const [selectedDmaZone, setSelectedDmaZone] = useState(null);
   const [isPendingWindowOpen, setIsPendingWindowOpen] = useState(false);
   const externalPendingWinRef = useRef(null);
 
-  // 📌 เงื่อนไขการกรองที่ดึงมาจากคอลัมน์ WaysReport
   const [selectedWaysReport, setSelectedWaysReport] = useState('ALL');
 
-  // 🛠️ การเลือกแถว + เลือกทีมซ่อมใหม่ + ปุ่มบันทึกข้อมูลเพื่ออัปเดต ActionDma เป็นชื่อ DMA ที่เลือก
   const [selectedRowKeys, setSelectedRowKeys] = useState([]);
   const [batchSelectedTeam, setBatchSelectedTeam] = useState('');
   const [customTeamAssignments, setCustomTeamAssignments] = useState({});
@@ -1094,16 +1176,19 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [isBatchSaving, setIsBatchSaving] = useState(false);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState('');
 
-  // 📍 สถานะเปิด/ปิดสัญลักษณ์จุดซ่อมบนแผนที่ (เริ่มต้นแสดงพร้อมกันทั้งสองอย่าง)
   const [showPendingMarkers, setShowPendingMarkers] = useState(true);
   const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
-
-  // 🗺️ State สำหรับสลับโหมดแผนที่ (เริ่มต้นเป็นแผนที่ถนนมาตรฐาน)
   const [mapLayerMode, setMapLayerMode] = useState('streets');
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = toBangkokDateStr(new Date());
 
-  // โหลด Google Fonts ('Sarabun' & 'Noto Sans Thai') สำหรับหน้าหลัก
+  const handleSaveHydrantFlushLog = useCallback((record) => {
+    setHydrantFlushLogs((prev) => ({
+      ...prev,
+      [record.hydrantId]: record
+    }));
+  }, []);
+
   useEffect(() => {
     const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
     if (!document.querySelector(`link[href="${fontHref}"]`)) {
@@ -1122,15 +1207,14 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       if (parts.length === 3) {
         let year = parseInt(parts[2], 10);
         if (year > 2400) year -= 543;
-        parsedDate = new Date(`${year}-${parts[1]}-${parts[0]}`);
+        parsedDate = new Date(`${year}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`);
       }
     } else {
       parsedDate = new Date(rawDate);
     }
-    return isNaN(parsedDate.getTime()) ? null : parsedDate;
+    return parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate : null;
   };
 
-  // ดึงรายชื่อทีมซ่อมจากตาราง Teams: ถ้าชื่อซ้ำกันให้แสดงรายการเดียว และถ้ามีเบอร์โทรให้แสดง (เบอร์โทร) ส่วนไม่มีเบอร์โทรไม่ต้องต่อท้าย
   const teamNamesFromTable = useMemo(() => {
     const groupedByName = new Map();
 
@@ -1140,10 +1224,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
       const key = baseName.toLowerCase();
       if (!groupedByName.has(key)) {
-        groupedByName.set(key, {
-          baseName,
-          phones: new Set()
-        });
+        groupedByName.set(key, { baseName, phones: new Set() });
       }
       const entry = groupedByName.get(key);
       phones.forEach((p) => entry.phones.add(p));
@@ -1151,77 +1232,33 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     const extractFromCollection = (col) => {
       if (!col) return;
-      if (Array.isArray(col)) {
-        col.forEach((item) => {
-          if (typeof item === 'string') {
-            addEntry(item);
-          } else if (item && typeof item === 'object') {
-            const namePart =
-              item.teamName ||
-              item.TeamName ||
-              item.name ||
-              item.Name ||
-              item.team ||
-              item.Team ||
-              item.title ||
-              item.Title ||
-              '';
-            const phonePart =
-              item.phone ||
-              item.Phone ||
-              item.tel ||
-              item.Tel ||
-              item.mobile ||
-              item.Mobile ||
-              '';
-            addEntry(namePart, phonePart);
-          }
-        });
-      } else if (typeof col === 'object') {
-        Object.values(col).forEach((item) => {
-          if (typeof item === 'string') addEntry(item);
-          else if (item && typeof item === 'object') {
-            const namePart =
-              item.teamName ||
-              item.TeamName ||
-              item.name ||
-              item.Name ||
-              item.team ||
-              item.Team ||
-              '';
-            const phonePart =
-              item.phone ||
-              item.Phone ||
-              item.tel ||
-              item.Tel ||
-              '';
-            addEntry(namePart, phonePart);
-          }
-        });
-      }
+      const items = Array.isArray(col) ? col : typeof col === 'object' ? Object.values(col) : [];
+      items.forEach((item) => {
+        if (typeof item === 'string') {
+          addEntry(item);
+        } else if (item && typeof item === 'object') {
+          const namePart = item.teamName || item.TeamName || item.name || item.Name || item.team || item.Team || item.title || item.Title || '';
+          const phonePart = item.phone || item.Phone || item.tel || item.Tel || item.mobile || item.Mobile || '';
+          addEntry(namePart, phonePart);
+        }
+      });
     };
 
     extractFromCollection(propTeams);
     extractFromCollection(teamsData);
 
-    // สำรองรายชื่อทีมจากข้อมูลใบงานหากยังไม่ได้โหลดชีต Teams
     if (groupedByName.size === 0 && Array.isArray(jobsData)) {
       jobsData.forEach((job) => {
-        const techVal = job?.Technician || job?.technician || job?.Team || '';
-        addEntry(techVal);
+        addEntry(job?.Technician || job?.technician || job?.Team || '');
       });
     }
 
     return Array.from(groupedByName.values()).map(({ baseName, phones }) => {
       const phoneList = Array.from(phones);
-      if (phoneList.length > 0) {
-        return `${baseName} (${phoneList.join(') (')})`;
-      }
-      return baseName;
+      return phoneList.length > 0 ? `${baseName} (${phoneList.join(') (')})` : baseName;
     });
   }, [propTeams, teamsData, jobsData]);
 
-  // รายการเงื่อนไขการกรองที่ดึงมาจากคอลัมน์ WaysReport
   const waysReportChoices = useMemo(() => {
     const uniqueWays = new Set();
     (jobsData || []).forEach((job) => {
@@ -1231,25 +1268,22 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     return Array.from(uniqueWays);
   }, [jobsData]);
 
-  // คืนค่าทีมซ่อมล่าสุดของใบงาน
-  const getEffectiveTechnician = (job, fallbackIdx = 0) => {
+  const getEffectiveTechnician = useCallback((job, fallbackIdx = 0) => {
     const key = getJobUniqueKey(job, fallbackIdx);
     if (customTeamAssignments[key] !== undefined) {
       return customTeamAssignments[key];
     }
     return job?.Technician || job?.technician || job?.Team || '-';
-  };
+  }, [customTeamAssignments]);
 
-  // คืนค่า ActionDma ล่าสุดของใบงาน (เป็นชื่อ DMA ที่เลือก)
-  const getEffectiveActionDma = (job, fallbackIdx = 0) => {
+  const getEffectiveActionDma = useCallback((job, fallbackIdx = 0) => {
     const key = getJobUniqueKey(job, fallbackIdx);
     if (actionDmaUpdatedKeys[key]) {
       return actionDmaUpdatedKeys[key];
     }
     return String(job?.ActionDma || job?.actionDma || '').trim();
-  };
+  }, [actionDmaUpdatedKeys]);
 
-  // ส่งอัปเดตข้อมูลไปยัง Google Apps Script Web App
   const syncJobUpdateToSheet = async (job, payloadFields) => {
     const jobId = job?.JobID || job?.jobId || job?.receivedNo || job?.id || '';
     if (!jobId) return;
@@ -1270,8 +1304,97 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     }
   };
 
-  // กดปุ่มบันทึกข้อมูล -> อัปเดตทีมซ่อมและ ActionDma = ชื่อ DMA ที่เลือก ให้แถวที่เลือก
-  const handleSaveBatchTeamAndAction = async (chosenTeamOverride = null, explicitSelectedKeys = null) => {
+  const filteredCompletedJobs = useMemo(() => {
+    const now = new Date();
+    return (jobsData || []).filter(job => {
+      const status = (job.Status || job.status || '').toUpperCase();
+      if (status !== 'COMPLETED') return false;
+
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
+
+      const rawClosed = job.ClosedAt || job.closedAt;
+
+      if (startDate || endDate) {
+        if (!rawClosed || rawClosed === '-') return false;
+        const closedDate = parseJobDate(rawClosed);
+        const closedDateStr = toBangkokDateStr(closedDate);
+        if (!closedDateStr) return false;
+        if (startDate && closedDateStr < startDate) return false;
+        if (endDate && closedDateStr > endDate) return false;
+      } else if (reportType !== 'all') {
+        if (!rawClosed || rawClosed === '-') return false;
+        const closedDate = parseJobDate(rawClosed);
+        const closedDateStr = toBangkokDateStr(closedDate);
+        if (!closedDateStr) return false;
+
+        if (reportType === 'daily') {
+          if (closedDateStr !== todayStr) return false;
+        } else if (reportType === 'weekly') {
+          const diffDays = Math.ceil(Math.abs(now - closedDate) / (1000 * 60 * 60 * 24));
+          if (diffDays > 7) return false;
+        } else if (reportType === 'monthly') {
+          if (closedDate.getMonth() !== now.getMonth() || closedDate.getFullYear() !== now.getFullYear()) return false;
+        }
+      }
+      return true;
+    });
+  }, [jobsData, reportType, startDate, endDate, todayStr]);
+
+  const filteredPendingJobs = useMemo(() => {
+    const now = new Date();
+    return (jobsData || []).filter(job => {
+      const status = (job.Status || job.status || '').toUpperCase();
+      if (status === 'COMPLETED' || status === 'UNREPAIRABLE') return false;
+
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
+
+      const rawReported = job.Timestamp || job.timestamp || job.ReceivedAt || job.receivedAt;
+
+      if (startDate || endDate) {
+        if (!rawReported || rawReported === '-') return false;
+        const reportedDate = parseJobDate(rawReported);
+        const reportedDateStr = toBangkokDateStr(reportedDate);
+        if (!reportedDateStr) return false;
+        if (startDate && reportedDateStr < startDate) return false;
+        if (endDate && reportedDateStr > endDate) return false;
+      } else if (reportType !== 'all') {
+        if (!rawReported || rawReported === '-') return false;
+        const reportedDate = parseJobDate(rawReported);
+        const reportedDateStr = toBangkokDateStr(reportedDate);
+        if (!reportedDateStr) return false;
+
+        if (reportType === 'daily') {
+          if (reportedDateStr !== todayStr) return false;
+        } else if (reportType === 'weekly') {
+          const diffDays = Math.ceil(Math.abs(now - reportedDate) / (1000 * 60 * 60 * 24));
+          if (diffDays > 7) return false;
+        } else if (reportType === 'monthly') {
+          if (reportedDate.getMonth() !== now.getMonth() || reportedDate.getFullYear() !== now.getFullYear()) return false;
+        }
+      }
+      return true;
+    });
+  }, [jobsData, reportType, startDate, endDate, todayStr]);
+
+  const basePendingJobsInSelectedDma = useMemo(() => {
+    if (!selectedDmaZone) return [];
+    return filteredPendingJobs.filter((job) => {
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      return isPointInPolygon({ lat, lng }, selectedDmaZone.paths);
+    });
+  }, [selectedDmaZone, filteredPendingJobs]);
+
+  const displayedPendingJobsInDma = useMemo(() => {
+    if (selectedWaysReport === 'ALL') return basePendingJobsInSelectedDma;
+    return basePendingJobsInSelectedDma.filter((job) => getWaysReportValue(job) === selectedWaysReport);
+  }, [basePendingJobsInSelectedDma, selectedWaysReport]);
+
+  const handleSaveBatchTeamAndAction = useCallback(async (chosenTeamOverride = null, explicitSelectedKeys = null) => {
     const chosenTeam = chosenTeamOverride || batchSelectedTeam;
     if (!chosenTeam || !selectedDmaZone) return;
 
@@ -1288,17 +1411,13 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     setCustomTeamAssignments((prev) => {
       const next = { ...prev };
-      targetKeySet.forEach((k) => {
-        next[k] = chosenTeam;
-      });
+      targetKeySet.forEach((k) => { next[k] = chosenTeam; });
       return next;
     });
 
     setActionDmaUpdatedKeys((prev) => {
       const next = { ...prev };
-      targetKeySet.forEach((k) => {
-        next[k] = chosenDmaName;
-      });
+      targetKeySet.forEach((k) => { next[k] = chosenDmaName; });
       return next;
     });
 
@@ -1331,7 +1450,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     setSaveSuccessMessage(`บันทึกข้อมูล ${targetJobs.length} รายการ และอัปเดต ActionDma = "${chosenDmaName}" เรียบร้อยแล้ว`);
     setIsBatchSaving(false);
-  };
+  }, [batchSelectedTeam, selectedDmaZone, selectedRowKeys, displayedPendingJobsInDma]);
 
   const fetchTeamsList = async () => {
     try {
@@ -1437,31 +1556,21 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     }
   };
 
-  // โหลดเฉพาะขอบเขต DMA และรายชื่อทีมตอนเปิดหน้าแรก (ปิดและไม่โหลดจุดดับเพลิง ประตูน้ำ และเส้นท่อไว้ก่อนเพื่อความเร็ว)
   useEffect(() => {
     fetchDmaBoundaries();
     fetchTeamsList();
   }, []);
 
-  // โหลดข้อมูลจุดดับเพลิงเมื่อกดเปิดแสดงเลเยอร์จุดดับเพลิงครั้งแรก
   useEffect(() => {
-    if (showFireHydrants && !hasLoadedHydrantsRef.current) {
-      fetchFireHydrants();
-    }
+    if (showFireHydrants && !hasLoadedHydrantsRef.current) fetchFireHydrants();
   }, [showFireHydrants]);
 
-  // โหลดข้อมูลเส้นท่อเมื่อกดเปิดแสดงเลเยอร์เส้นท่อครั้งแรก
   useEffect(() => {
-    if (showPipes && !hasLoadedPipesRef.current) {
-      fetchPipes();
-    }
+    if (showPipes && !hasLoadedPipesRef.current) fetchPipes();
   }, [showPipes]);
 
-  // โหลดข้อมูลประตูน้ำเมื่อกดเปิดแสดงเลเยอร์ประตูน้ำครั้งแรก
   useEffect(() => {
-    if (showValves && !hasLoadedValvesRef.current) {
-      fetchValves();
-    }
+    if (showValves && !hasLoadedValvesRef.current) fetchValves();
   }, [showValves]);
 
   useEffect(() => {
@@ -1477,9 +1586,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     setEndDate('');
   };
 
-  const isZoneFloatingVisible = (zoneId) => {
-    return visibleFloatingZones[zoneId] !== false;
-  };
+  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] !== false;
 
   const toggleZoneFloating = (zoneId) => {
     setVisibleFloatingZones((prev) => ({
@@ -1490,9 +1597,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
   const setAllFloatingZones = (show) => {
     const next = {};
-    dmaZones.forEach((z) => {
-      next[z.id] = show;
-    });
+    dmaZones.forEach((z) => { next[z.id] = show; });
     setVisibleFloatingZones(next);
   };
 
@@ -1502,108 +1607,12 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     return dmaZones.filter((z) => String(z.name || '').toLowerCase().includes(q));
   }, [dmaZones, zoneSearchQuery]);
 
-  const activeFloatingCount = useMemo(() => {
-    return dmaZones.filter((z) => isZoneFloatingVisible(z.id)).length;
-  }, [dmaZones, visibleFloatingZones]);
+  const activeFloatingCount = useMemo(
+    () => dmaZones.filter((z) => isZoneFloatingVisible(z.id)).length,
+    [dmaZones, visibleFloatingZones]
+  );
 
-  // 🟢 ใบงานที่ดำเนินการแล้ว (สีเขียว)
-  const filteredCompletedJobs = useMemo(() => {
-    const now = new Date();
-    return (jobsData || []).filter(job => {
-      const status = (job.Status || job.status || '').toUpperCase();
-      if (status !== 'COMPLETED') return false;
-
-      const lat = parseFloat(job.Latitude || job.latitude);
-      const lng = parseFloat(job.Longitude || job.longitude);
-      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
-
-      const rawClosed = job.ClosedAt || job.closedAt;
-
-      if (startDate || endDate) {
-        if (!rawClosed || rawClosed === '-') return false;
-        const closedDate = parseJobDate(rawClosed);
-        if (!closedDate) return false;
-        const closedDateStr = closedDate.toISOString().split('T')[0];
-        if (startDate && closedDateStr < startDate) return false;
-        if (endDate && closedDateStr > endDate) return false;
-      } else if (reportType !== 'all') {
-        if (!rawClosed || rawClosed === '-') return false;
-        const closedDate = parseJobDate(rawClosed);
-        if (!closedDate) return false;
-        const closedDateStr = closedDate.toISOString().split('T')[0];
-
-        if (reportType === 'daily') {
-          if (closedDateStr !== todayStr) return false;
-        } else if (reportType === 'weekly') {
-          const diffTime = Math.abs(now - closedDate);
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays > 7) return false;
-        } else if (reportType === 'monthly') {
-          if (closedDate.getMonth() !== now.getMonth() || closedDate.getFullYear() !== now.getFullYear()) return false;
-        }
-      }
-      return true;
-    });
-  }, [jobsData, reportType, startDate, endDate, todayStr]);
-
-  // 🔴 ใบงานที่ยังไม่ได้ปิดงานซ่อม (สีแดง)
-  const filteredPendingJobs = useMemo(() => {
-    const now = new Date();
-    return (jobsData || []).filter(job => {
-      const status = (job.Status || job.status || '').toUpperCase();
-      if (status === 'COMPLETED' || status === 'UNREPAIRABLE') return false;
-
-      const lat = parseFloat(job.Latitude || job.latitude);
-      const lng = parseFloat(job.Longitude || job.longitude);
-      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
-
-      const rawReported = job.Timestamp || job.timestamp || job.ReceivedAt || job.receivedAt;
-
-      if (startDate || endDate) {
-        if (!rawReported || rawReported === '-') return false;
-        const reportedDate = parseJobDate(rawReported);
-        if (!reportedDate) return false;
-        const reportedDateStr = reportedDate.toISOString().split('T')[0];
-        if (startDate && reportedDateStr < startDate) return false;
-        if (endDate && reportedDateStr > endDate) return false;
-      } else if (reportType !== 'all') {
-        if (!rawReported || rawReported === '-') return false;
-        const reportedDate = parseJobDate(rawReported);
-        if (!reportedDate) return false;
-        const reportedDateStr = reportedDate.toISOString().split('T')[0];
-
-        if (reportType === 'daily') {
-          if (reportedDateStr !== todayStr) return false;
-        } else if (reportType === 'weekly') {
-          const diffTime = Math.abs(now - reportedDate);
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays > 7) return false;
-        } else if (reportType === 'monthly') {
-          if (reportedDate.getMonth() !== now.getMonth() || reportedDate.getFullYear() !== now.getFullYear()) return false;
-        }
-      }
-      return true;
-    });
-  }, [jobsData, reportType, startDate, endDate, todayStr]);
-
-  // จุดซ่อมที่ยังไม่ดำเนินการในพื้นที่ DMA ที่เลือก (ก่อนกรองตามลิสต์ WaysReport)
-  const basePendingJobsInSelectedDma = useMemo(() => {
-    if (!selectedDmaZone) return [];
-    return filteredPendingJobs.filter((job) => {
-      const lat = parseFloat(job.Latitude || job.latitude);
-      const lng = parseFloat(job.Longitude || job.longitude);
-      return isPointInPolygon({ lat, lng }, selectedDmaZone.paths);
-    });
-  }, [selectedDmaZone, filteredPendingJobs]);
-
-  // จุดซ่อมที่ยังไม่ดำเนินการในพื้นที่ DMA ที่เลือก หลังกรองตามลิสต์ WaysReport
-  const displayedPendingJobsInDma = useMemo(() => {
-    if (selectedWaysReport === 'ALL') return basePendingJobsInSelectedDma;
-    return basePendingJobsInSelectedDma.filter((job) => getWaysReportValue(job) === selectedWaysReport);
-  }, [basePendingJobsInSelectedDma, selectedWaysReport]);
-
-  // สร้างหน้าต่าง browser window ใหม่สำหรับแสดงจุดซ่อมที่ยังไม่ดำเนินการ (ใช้ฟอนต์สไตล์ Google Fonts)
-  const renderPendingJobsInNewWindow = (win, zone, rows, waysFilter, waysOptions, teamsList, selectedKeys, currentBatchTeam) => {
+  const renderPendingJobsInNewWindow = useCallback((win, zone, rows, waysFilter, waysOptions, teamsList, selectedKeys, currentBatchTeam) => {
     if (!win || win.closed || !zone) return;
 
     const escapeHtml = (str) =>
@@ -1769,6 +1778,9 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               if (checkAllEl) {
                 checkAllEl.checked = allChecks.length > 0 && allChecks.every((c) => c.checked);
               }
+              if (window.opener && typeof window.opener.__onDmaPendingSelectionChange === 'function') {
+                window.opener.__onDmaPendingSelectionChange(getCheckedKeys());
+              }
             };
 
             syncSelectAllState();
@@ -1778,6 +1790,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 document.querySelectorAll('.row-check').forEach((c) => {
                   c.checked = checkAllEl.checked;
                 });
+                syncSelectAllState();
               });
             }
 
@@ -1795,9 +1808,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
             if (teamEl) {
               teamEl.addEventListener('change', function() {
-                if (bannerEl) {
-                  bannerEl.style.display = 'none';
-                }
+                if (bannerEl) bannerEl.style.display = 'none';
                 if (window.opener && typeof window.opener.__onDmaPendingTeamSelectionChange === 'function') {
                   window.opener.__onDmaPendingTeamSelectionChange(teamEl.value);
                 }
@@ -1833,9 +1844,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   }
                 });
 
-                if (bannerEl) {
-                  bannerEl.style.display = 'inline-block';
-                }
+                if (bannerEl) bannerEl.style.display = 'inline-block';
 
                 if (window.opener && typeof window.opener.__onDmaPendingBatchSaveClick === 'function') {
                   window.opener.__onDmaPendingBatchSaveClick(chosenTeam, keys);
@@ -1851,7 +1860,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     win.document.open();
     win.document.write(html);
     win.document.close();
-  };
+  }, [basePendingJobsInSelectedDma.length, getEffectiveActionDma, getEffectiveTechnician]);
 
   const handleOpenPendingNewWindow = () => {
     if (!selectedDmaZone) return;
@@ -1876,27 +1885,30 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         defaultTeam
       );
     } else {
-      // กรณีเบราว์เซอร์บล็อกหน้าต่างใหม่ ให้เปิดหน้าต่างในแอปแทน
       setIsPendingWindowOpen(true);
     }
   };
 
+  const windowHandlersRef = useRef({});
+  windowHandlersRef.current = {
+    onWaysChange: (nextWay) => setSelectedWaysReport(nextWay),
+    onTeamChange: (chosenTeam) => setBatchSelectedTeam(chosenTeam),
+    onSelectionChange: (keys) => setSelectedRowKeys(keys),
+    onBatchSave: (chosenTeam, keys) => handleSaveBatchTeamAndAction(chosenTeam, keys)
+  };
+
   useEffect(() => {
-    window.__onDmaPendingWaysFilterChange = (nextWay) => {
-      setSelectedWaysReport(nextWay);
-    };
-    window.__onDmaPendingTeamSelectionChange = (chosenTeam) => {
-      setBatchSelectedTeam(chosenTeam);
-    };
-    window.__onDmaPendingBatchSaveClick = (chosenTeam, keys) => {
-      handleSaveBatchTeamAndAction(chosenTeam, keys);
-    };
+    window.__onDmaPendingWaysFilterChange = (nextWay) => windowHandlersRef.current.onWaysChange(nextWay);
+    window.__onDmaPendingTeamSelectionChange = (chosenTeam) => windowHandlersRef.current.onTeamChange(chosenTeam);
+    window.__onDmaPendingSelectionChange = (keys) => windowHandlersRef.current.onSelectionChange(keys);
+    window.__onDmaPendingBatchSaveClick = (chosenTeam, keys) => windowHandlersRef.current.onBatchSave(chosenTeam, keys);
     return () => {
       delete window.__onDmaPendingWaysFilterChange;
       delete window.__onDmaPendingTeamSelectionChange;
+      delete window.__onDmaPendingSelectionChange;
       delete window.__onDmaPendingBatchSaveClick;
     };
-  });
+  }, []);
 
   useEffect(() => {
     if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
@@ -1911,7 +1923,18 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         batchSelectedTeam
       );
     }
-  }, [selectedWaysReport, displayedPendingJobsInDma, teamNamesFromTable, customTeamAssignments, actionDmaUpdatedKeys]);
+  }, [
+    selectedWaysReport,
+    displayedPendingJobsInDma,
+    waysReportChoices,
+    teamNamesFromTable,
+    selectedRowKeys,
+    batchSelectedTeam,
+    customTeamAssignments,
+    actionDmaUpdatedKeys,
+    selectedDmaZone,
+    renderPendingJobsInNewWindow
+  ]);
 
   const getZonePressureBar = (zone) => {
     const realtimeVal = esp32PressuresByZone[zone.id];
@@ -1951,21 +1974,15 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           return acc;
         }
 
-        const timestampStr = job.Timestamp || job.timestamp;
-        const closedAtStr = job.ClosedAt || job.closedAt;
-
-        const dateStart = parseJobDate(timestampStr);
-        const dateEnd = parseJobDate(closedAtStr);
+        const dateStart = parseJobDate(job.Timestamp || job.timestamp);
+        const dateEnd = parseJobDate(job.ClosedAt || job.closedAt);
 
         let durationDays = 1;
         if (dateStart && dateEnd && dateEnd >= dateStart) {
-          const diffMs = dateEnd - dateStart;
-          durationDays = Math.max(diffMs / (1000 * 60 * 60 * 24), 0.04);
+          durationDays = Math.max((dateEnd - dateStart) / (1000 * 60 * 60 * 24), 0.04);
         }
 
-        const dailyRate = calculateDailyFlowRate(sizeNum, zonePressure);
-        const totalLossForJob = dailyRate * durationDays;
-
+        const totalLossForJob = calculateDailyFlowRate(sizeNum, zonePressure) * durationDays;
         const label = `ท่อ ${type} ขนาด ${rawSize} มม.`;
 
         if (!acc[label]) {
@@ -1976,7 +1993,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
         grandTotalLoss += totalLossForJob;
         totalValidJobs += 1;
-
         return acc;
       }, {});
 
@@ -1996,7 +2012,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     }
   };
 
-  // 🗺️ กำหนดรายละเอียด TileLayer ของแต่ละโหมดแผนที่ (ตัดโหมดมืดออก)
   const getTileLayerConfig = () => {
     switch (mapLayerMode) {
       case 'satellite':
@@ -2054,7 +2069,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
-          {/* 📅 ตัวเลือกช่วงวันที่กำหนดเอง */}
           <div className="bg-slate-50 border border-slate-200 p-2 rounded-2xl flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 px-1 text-slate-600 text-xs font-bold">
               <CalendarDays className="w-4 h-4 text-blue-600" />
@@ -2083,7 +2097,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             )}
           </div>
 
-          {/* แถบเลือกช่วงเวลารวดเร็ว */}
           <div className="bg-slate-100 p-1.5 rounded-2xl flex flex-wrap gap-1">
             {[
               { id: 'all', label: 'ทั้งหมด' },
@@ -2121,7 +2134,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         </div>
       </div>
 
-      {/* 📌 เมื่อคลิกเลือกพื้นที่ DMA ให้แสดงปุ่ม "แสดงจุดซ่อมที่ยังไม่ดำเนินการ" เพื่อเปิดหน้าต่างใหม่ */}
+      {/* 📌 เมื่อคลิกเลือกพื้นที่ DMA ให้แสดงปุ่ม "แสดงจุดซ่อมที่ยังไม่ดำเนินการ" */}
       {selectedDmaZone && (
         <div className="bg-white border border-blue-200 p-4 rounded-3xl shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -2160,7 +2173,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         </div>
       )}
 
-      {/* 📋 Fallback กรณีเบราว์เซอร์บล็อกหน้าต่างใหม่ (Popup) */}
+      {/* 📋 Fallback กรณีเบราว์เซอร์บล็อกหน้าต่างใหม่ */}
       {isPendingWindowOpen && selectedDmaZone && (
         <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -2306,7 +2319,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
       {/* 🗺️ แผนที่ Leaflet พร้อมแถบสลับโหมดแผนที่/สัญลักษณ์จุดซ่อมด้านบน และเมนูควบคุมป๊อบอัพลอยด้านขวา */}
       <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 space-y-3">
-        {/* 🎛️ แถบปุ่มสลับโหมดแผนที่ และเลเยอร์ข้อมูล (เลือกแสดง/ซ่อนได้) */}
         <div className="bg-slate-50 border border-slate-200 p-2.5 rounded-2xl flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 px-1 flex-wrap">
             <Layers className="w-4 h-4 text-blue-600" />
@@ -2332,7 +2344,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             </div>
           </div>
 
-          {/* 📍 สัญลักษณ์และปุ่มเปิด/ปิดจุดซ่อมท่อ เส้นแนวท่อ ประตูน้ำ และจุดดับเพลิง */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-slate-600">เลเยอร์ข้อมูล:</span>
 
@@ -2413,8 +2424,28 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </div>
         </div>
 
+        {/* คำอธิบายสีขนาดเส้นท่อเมื่อเปิดแสดงเลเยอร์เส้นแนวท่อ */}
+        {showPipes && (
+          <div className="bg-sky-50/70 border border-sky-200/80 px-3 py-2 rounded-2xl flex items-center gap-3 flex-wrap text-[11px] font-semibold text-slate-700">
+            <span className="font-bold text-sky-800">สีเส้นแนวท่อ (ขนาดโดยประมาณ):</span>
+            {[
+              { color: '#ec4899', label: '< 50 มม.' },
+              { color: '#eab308', label: '100–110 มม.' },
+              { color: '#15803d', label: '150–160 มม.' },
+              { color: '#2563eb', label: '200–225 มม.' },
+              { color: '#dc2626', label: '250–300 มม.' },
+              { color: '#7c3aed', label: '400 มม.' },
+              { color: '#0f766e', label: '630 มม.' }
+            ].map((item) => (
+              <span key={item.label} className="inline-flex items-center gap-1.5 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
+                <span className="w-3.5 h-1 rounded-full inline-block" style={{ backgroundColor: item.color }} />
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          {/* พื้นที่แผนที่หลัก */}
           <div className="lg:col-span-8 xl:col-span-9 relative w-full h-[620px] rounded-2xl overflow-hidden border border-slate-200">
             <MapContainer
               center={defaultCenter}
@@ -2428,7 +2459,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
               <MapClickHandler onMapClick={handleMapClick} />
 
-              {/* 1. ขอบเขต Polygon จากไฟล์ B5522027_DMA_BOUNDARY.gpkg พร้อมป๊อบอัพลอยแสดงแรงดัน */}
               {dmaZones.map((zone) => {
                 const currentPressure = getZonePressureBar(zone);
                 const isRealtimeConnected = esp32PressuresByZone[zone.id] !== undefined && esp32PressuresByZone[zone.id] !== null;
@@ -2439,9 +2469,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   <Polygon
                     key={zone.id}
                     positions={zone.paths}
-                    eventHandlers={{
-                      click: () => handleSelectDmaZone(zone)
-                    }}
+                    eventHandlers={{ click: () => handleSelectDmaZone(zone) }}
                     pathOptions={{
                       color: zone.color,
                       fillColor: zone.color,
@@ -2472,7 +2500,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
-              {/* 1.5 เลเยอร์เส้นแนวท่อจากไฟล์ B5522027_PIPE.gpkg */}
               {showPipes && pipes.map((pipe) => (
                 <Polyline
                   key={pipe.id}
@@ -2497,7 +2524,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 </Polyline>
               ))}
 
-              {/* 2. หมุดจุดซ่อมที่ดำเนินการแล้ว (สีเขียวขนาดเล็ก) */}
               {showCompletedMarkers && filteredCompletedJobs.map((job, idx) => {
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
@@ -2532,7 +2558,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
-              {/* 3. หมุดจุดซ่อมที่รอดำเนินการ / ยังไม่ได้ปิดงานซ่อม (สีแดงขนาดเล็ก) */}
               {showPendingMarkers && filteredPendingJobs.map((job, idx) => {
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
@@ -2566,7 +2591,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
-              {/* 3.5 เลเยอร์ตำแหน่งประตูน้ำจากไฟล์ B5522027_VALVE.gpkg */}
               {showValves && valves.map((valve) => (
                 <Marker
                   key={valve.id}
@@ -2594,7 +2618,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 </Marker>
               ))}
 
-              {/* 4. เลเยอร์จุดดับเพลิงจากไฟล์ B5522027_FIREHYDRANT.gpkg */}
               {showFireHydrants && fireHydrants.map((hydrant) => (
                 <Marker
                   key={hydrant.id}
@@ -2602,27 +2625,15 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   icon={fireHydrantIcon}
                 >
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
-                      <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-orange-700">{hydrant.title}</span>
-                        <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                          จุดดับเพลิง
-                        </span>
-                      </div>
-                      {Object.entries(hydrant.attrs || {}).slice(0, 5).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600">
-                          <strong>{k}:</strong> {v}
-                        </p>
-                      ))}
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        {hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}
-                      </p>
-                    </div>
+                    <FireHydrantPopupContent
+                      hydrant={hydrant}
+                      savedLog={hydrantFlushLogs[hydrant.id]}
+                      onSaveFlushLog={handleSaveHydrantFlushLog}
+                    />
                   </Popup>
                 </Marker>
               ))}
 
-              {/* 📊 Popup รายงานปริมาณน้ำสูญเสียสะสม */}
               {clickedReport && (
                 <Popup position={clickedReport.position} onClose={() => setClickedReport(null)}>
                   <div className="p-1.5 min-w-[260px] font-sans text-slate-800 space-y-2">
@@ -2672,7 +2683,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             </MapContainer>
           </div>
 
-          {/* 🎛️ เมนูด้านขวาของแผนที่: เลือกแสดง / ปิดป๊อบอัพลอยแรงดันแต่ละพื้นที่ DMA */}
           <aside className="lg:col-span-4 xl:col-span-3 bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-col h-[620px]">
             <div className="space-y-2.5 pb-3 border-b border-slate-200 shrink-0">
               <div className="flex items-center justify-between gap-2">
@@ -2689,7 +2699,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 </div>
               </div>
 
-              {/* ปุ่มสั่งแสดงทั้งหมด / ซ่อนทั้งหมด */}
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -2709,7 +2718,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 </button>
               </div>
 
-              {/* ช่องค้นหาพื้นที่ DMA */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -2731,7 +2739,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               </div>
             </div>
 
-            {/* รายการพื้นที่ DMA แบบสวิตช์เปิด-ปิด */}
             <div className="mt-2.5 space-y-1.5 overflow-y-auto pr-1 flex-1">
               {loadingDma ? (
                 <div className="text-center py-10 text-xs text-slate-400">กำลังโหลดรายชื่อพื้นที่ DMA...</div>
