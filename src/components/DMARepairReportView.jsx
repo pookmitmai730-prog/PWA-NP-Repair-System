@@ -111,6 +111,38 @@ const toBangkokDateTimeLocalStr = (dateObj) => {
   return `${y}-${m}-${d}T${h}:${min}`;
 };
 
+// 🖼️ ย่อขนาดรูปภาพฝั่ง Client ก่อนแปลงเป็น Base64 เพื่อให้ส่งไป Google Apps Script ได้ไวและเสถียร
+const compressImageFileToDataUrl = (file, maxWidth = 1280, quality = 0.75) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+    reader.onload = () => {
+      const originalDataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onerror = () => resolve(originalDataUrl);
+      img.onload = () => {
+        let targetWidth = img.width;
+        let targetHeight = img.height;
+        if (targetWidth > maxWidth) {
+          targetHeight = Math.round((targetHeight * maxWidth) / targetWidth);
+          targetWidth = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(originalDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = originalDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+
 const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
   const combinedInput = `${String(rawText || '')} ${String(extraPhone || '')}`.trim();
   if (!combinedInput || combinedInput === '-') {
@@ -859,6 +891,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
     after: savedLog?.photos?.after ?? null
   });
   const [savedNotice, setSavedNotice] = useState('');
+  const [isSavingFlush, setIsSavingFlush] = useState(false);
 
   useEffect(() => {
     if (savedLog) {
@@ -886,23 +919,24 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
 
   const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0.000';
 
-  const handlePhotoChange = (stageKey, e) => {
+  const handlePhotoChange = async (stageKey, e) => {
     e.stopPropagation();
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
       setPhotos((prev) => ({
         ...prev,
         [stageKey]: {
           name: file.name,
-          dataUrl: String(reader.result || '')
+          dataUrl: compressedDataUrl
         }
       }));
       setSavedNotice('');
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      console.error('Error reading/compressing flush photo:', err);
+    }
   };
 
   const handleRemovePhoto = (stageKey, e) => {
@@ -915,7 +949,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
     setSavedNotice('');
   };
 
-  const handleSaveClick = (e) => {
+  const handleSaveClick = async (e) => {
     e.preventDefault();
     e.stopPropagation();
 
@@ -927,6 +961,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
       lng: hydrant.lng,
       pressure: pressureInput,
       orificeDiameterMm: orificeDiaMm,
+      dischargeCoeff: 0.62,
       flushStartTime: flushStartTimeInput,
       flushTime: flushStartTimeInput,
       flushEndTime: flushEndTimeInput,
@@ -938,9 +973,16 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
     };
 
     if (typeof onSaveFlushLog === 'function') {
-      onSaveFlushLog(record);
+      setIsSavingFlush(true);
+      try {
+        await onSaveFlushLog(record);
+        setSavedNotice('บันทึกข้อมูลและรูปภาพลงฐานข้อมูล (HydrantFlushLogs) เรียบร้อยแล้ว');
+      } finally {
+        setIsSavingFlush(false);
+      }
+    } else {
+      setSavedNotice('บันทึกข้อมูลและรูปภาพเรียบร้อยแล้ว');
     }
-    setSavedNotice('บันทึกข้อมูลและรูปภาพเรียบร้อยแล้ว');
   };
 
   return (
@@ -1103,10 +1145,11 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
       <button
         type="button"
         onClick={handleSaveClick}
-        className="w-full bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+        disabled={isSavingFlush}
+        className="w-full bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-50"
       >
         <Save className="w-3.5 h-3.5" />
-        บันทึก
+        {isSavingFlush ? 'กำลังบันทึก...' : 'บันทึก'}
       </button>
 
       {savedNotice && (
@@ -1182,12 +1225,36 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
   const todayStr = toBangkokDateStr(new Date());
 
-  const handleSaveHydrantFlushLog = useCallback((record) => {
+  const handleSaveHydrantFlushLog = useCallback(async (record) => {
+    const matchedZone = dmaZones.find((z) =>
+      isPointInPolygon({ lat: record.lat, lng: record.lng }, z.paths)
+    );
+
+    const enrichedRecord = {
+      ...record,
+      dmaZone: matchedZone?.name || 'นอกเขต DMA / ไม่ระบุ'
+    };
+
     setHydrantFlushLogs((prev) => ({
       ...prev,
-      [record.hydrantId]: record
+      [record.hydrantId]: enrichedRecord
     }));
-  }, []);
+
+    try {
+      await fetch(WEB_APP_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'saveHydrantFlush',
+          payload: enrichedRecord,
+          ...enrichedRecord
+        })
+      });
+    } catch (err) {
+      console.error('Error syncing hydrant flush log to Google Sheet:', err);
+    }
+  }, [dmaZones]);
 
   useEffect(() => {
     const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
