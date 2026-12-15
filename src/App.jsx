@@ -8,6 +8,7 @@ import FieldWorkerPortal from './components/FieldWorkerPortal';
 import ReportsView from './components/ReportsView';
 import RepairCostReportView from './components/RepairCostReportView';
 import DMARepairReportView from './components/DMARepairReportView';
+import HydrantFlushReport from './components/HydrantFlushReport';
 import RolePortal from './components/RolePortal';
 import AdminManagementModal from './components/AdminManagementModal';
 import RepairCostForm from './components/RepairCostForm';
@@ -399,7 +400,13 @@ export default function App() {
     );
   }
 
-  const isReportActive = ['reports', 'report_repair_cost', 'report_dma_repair'].includes(currentView);
+  // ✅ เพิ่ม 'report_hydrant_flush' ให้ปุ่มรายงานแสดงสถานะ Active
+  const isReportActive = [
+    'reports',
+    'report_repair_cost',
+    'report_dma_repair',
+    'report_hydrant_flush'
+  ].includes(currentView);
   const isFieldActive = currentView === 'field';
 
   return (
@@ -447,7 +454,7 @@ export default function App() {
             </button>
 
             {isReportsMenuOpen && (
-              <div className="absolute right-0 mt-2 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden z-50 py-1">
+              <div className="absolute right-0 mt-2 w-64 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden z-50 py-1">
                 <button
                   onClick={() => { setCurrentView('reports'); setIsReportsMenuOpen(false); }}
                   className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'reports' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
@@ -465,6 +472,12 @@ export default function App() {
                   className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_dma_repair' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
                 >
                   <span>3. รายงานจุดซ่อมท่อในแต่ละ DMA</span>
+                </button>
+                <button
+                  onClick={() => { setCurrentView('report_hydrant_flush'); setIsReportsMenuOpen(false); }}
+                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_hydrant_flush' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
+                >
+                  <span>4. รายงานปริมาณน้ำระบายตะกอน</span>
                 </button>
               </div>
             )}
@@ -541,6 +554,9 @@ export default function App() {
       )}
       {currentView === 'report_repair_cost' && <RepairCostReportView jobs={jobs} />}
       {currentView === 'report_dma_repair' && <DMARepairReportView jobs={jobs} />}
+      {currentView === 'report_hydrant_flush' && (
+        <HydrantFlushReport onClose={() => setCurrentView('dashboard')} />
+      )}
 
       {currentView === 'field' && (
         <FieldWorkerPortal
