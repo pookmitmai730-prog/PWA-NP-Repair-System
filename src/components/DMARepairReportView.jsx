@@ -144,21 +144,84 @@ const parseSheetDateTimeToLocalInput = (rawVal) => {
   return '';
 };
 
+// แปลงลิงก์ Google Drive ให้แสดงผลในแท็ก <img> ได้ง่ายขึ้น
+const convertDriveUrlToDisplayable = (rawUrl) => {
+  const url = String(rawUrl || '').trim();
+  if (!url || url === '-') return '';
+  if (url.startsWith('data:image/') || url.startsWith('blob:') || url.startsWith('/')) {
+    return url;
+  }
+  const fileMatch = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w1000`;
+  }
+  const idMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idMatch?.[1] && url.includes('drive.google.com')) {
+    return `https://drive.google.com/thumbnail?id=${idMatch[1]}&sz=w1000`;
+  }
+  return url;
+};
+
 const normalizePhotoObj = (val) => {
   if (!val) return null;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!trimmed || trimmed === '-') return null;
-    return { name: 'รูปภาพเดิม', dataUrl: trimmed, originalUrl: trimmed, isExisting: true };
+    const displayUrl = convertDriveUrlToDisplayable(trimmed);
+    return {
+      name: 'รูปภาพในฐานข้อมูล',
+      dataUrl: displayUrl,
+      originalUrl: trimmed,
+      isExisting: true
+    };
   }
-  if (typeof val === 'object' && val.dataUrl) {
+  if (typeof val === 'object') {
+    const rawSrc =
+      val.dataUrl ||
+      val.url ||
+      val.photoUrl ||
+      val.driveUrl ||
+      val.thumbnailLink ||
+      val.link ||
+      val.src ||
+      val.originalUrl ||
+      '';
+    const trimmed = String(rawSrc).trim();
+    if (!trimmed || trimmed === '-') return null;
+    const displayUrl = convertDriveUrlToDisplayable(trimmed);
     return {
       ...val,
-      originalUrl: val.originalUrl || val.dataUrl,
+      name: val.name || 'รูปภาพในฐานข้อมูล',
+      dataUrl: displayUrl,
+      originalUrl: val.originalUrl || trimmed,
       isExisting: val.isExisting !== false
     };
   }
   return null;
+};
+
+const findHydrantFlushLog = (logsMap, hydrant) => {
+  if (!logsMap || !hydrant) return null;
+  const candidates = [
+    hydrant.id,
+    hydrant.hydrantId,
+    hydrant.hydrantCode,
+    String(hydrant.hydrantCode || '').trim().toUpperCase(),
+    String(hydrant.title || '').trim().toUpperCase()
+  ].filter(Boolean);
+
+  for (const key of candidates) {
+    if (logsMap[key]) return logsMap[key];
+  }
+
+  const targetCode = String(hydrant.hydrantCode || hydrant.title || '').trim().toUpperCase();
+  if (!targetCode) return null;
+
+  return (
+    Object.values(logsMap).find(
+      (item) => String(item?.hydrantCode || item?.hydrantId || '').trim().toUpperCase() === targetCode
+    ) || null
+  );
 };
 
 // 🖼️ ย่อขนาดรูปภาพฝั่ง Client ก่อนแปลงเป็น Base64 เพื่อให้ส่งไป Google Apps Script ได้ไวและเสถียร
@@ -1059,7 +1122,6 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose })
     during: normalizePhotoObj(savedLog?.photos?.during),
     after: normalizePhotoObj(savedLog?.photos?.after)
   });
-  // เก็บรายการ URL/อ้างอิงรูปภาพเดิมที่ถูกลบหรือถูกเปลี่ยนรูปใหม่ เพื่อสั่งลบออกจากฐานข้อมูล/Drive ตอนกดบันทึก
   const [deletedPhotos, setDeletedPhotos] = useState({
     before: null,
     during: null,
@@ -1108,7 +1170,6 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose })
 
     try {
       const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
-      // ถ้ารูปเดิมเป็นรูปจากฐานข้อมูล ให้บันทึกลง deletedPhotos เพื่อสั่งลบภาพเดิมออกจากฐานข้อมูลเมื่อกดบันทึก
       setPhotos((prev) => {
         const oldPhoto = prev[stageKey];
         if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
@@ -1193,7 +1254,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose })
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[340px] max-h-[480px] overflow-y-auto pr-1"
+      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[360px] max-h-[520px] overflow-y-auto pr-1"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
         <span className="font-bold text-orange-700 text-xs">
@@ -1325,9 +1386,19 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose })
           return (
             <div key={stage.key} className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 space-y-1">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 flex-wrap">
                   <Camera className="w-3 h-3 text-orange-600" />
                   {stage.label}
+                  {currentPhoto?.isExisting && (
+                    <span className="text-[9px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">
+                      ในฐานข้อมูล
+                    </span>
+                  )}
+                  {currentPhoto && currentPhoto.isExisting === false && (
+                    <span className="text-[9px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">
+                      รูปใหม่
+                    </span>
+                  )}
                 </span>
                 {currentPhoto && (
                   <button
@@ -1348,12 +1419,28 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose })
                 className="block w-full text-[10px] text-slate-600 file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 cursor-pointer"
               />
 
-              {currentPhoto?.dataUrl && (
-                <img
-                  src={currentPhoto.dataUrl}
-                  alt={stage.label}
-                  className="w-full h-20 object-cover rounded border border-slate-200"
-                />
+              {currentPhoto?.dataUrl ? (
+                <a
+                  href={currentPhoto.originalUrl || currentPhoto.dataUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="block group"
+                  title="คลิกเพื่อเปิดดูรูปขนาดเต็ม"
+                >
+                  <img
+                    src={currentPhoto.dataUrl}
+                    alt={stage.label}
+                    onError={(e) => {
+                      if (currentPhoto.originalUrl && e.currentTarget.src !== currentPhoto.originalUrl) {
+                        e.currentTarget.src = currentPhoto.originalUrl;
+                      }
+                    }}
+                    className="w-full h-24 object-cover rounded border border-slate-200 group-hover:opacity-90 transition"
+                  />
+                </a>
+              ) : (
+                <p className="text-[10px] text-slate-400 italic">ยังไม่มีรูปภาพช่วงนี้</p>
               )}
               {deletedPhotos[stage.key] && !currentPhoto && (
                 <p className="text-[10px] text-rose-600 font-semibold">
@@ -1442,6 +1529,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [selectedDmaZone, setSelectedDmaZone] = useState(null);
   const [isPendingWindowOpen, setIsPendingWindowOpen] = useState(false);
   const externalPendingWinRef = useRef(null);
+  const pendingWinSnapshotRef = useRef('');
 
   const [selectedWaysReport, setSelectedWaysReport] = useState('ALL');
 
@@ -1516,7 +1604,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     }
     setHydrantSearchMessage('');
 
-    // ค้นหาจากตาราง HydrantFlushLogs ก่อน (หรือรีเฟรชถ้ายังไม่มีในแคช)
     let matchedLog =
       hydrantFlushLogs[q] ||
       Object.values(hydrantFlushLogs).find(
@@ -1537,7 +1624,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       }
     }
 
-    // ค้นหาจากเลเยอร์จุดดับเพลิง .gpkg
     let matchedHydrant = fireHydrants.find(
       (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
     );
@@ -2258,6 +2344,13 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     const newWin = window.open('', '_blank', 'width=1280,height=820,resizable=yes,scrollbars=yes');
     if (newWin) {
       externalPendingWinRef.current = newWin;
+      pendingWinSnapshotRef.current = JSON.stringify({
+        zoneId: selectedDmaZone.id,
+        ways: selectedWaysReport,
+        count: displayedPendingJobsInDma.length,
+        waysChoices: waysReportChoices,
+        teams: teamNamesFromTable
+      });
       setIsPendingWindowOpen(false);
       renderPendingJobsInNewWindow(
         newWin,
@@ -2295,10 +2388,23 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     };
   }, []);
 
+  // อัปเดตหน้าต่างใหม่เฉพาะเมื่อโซน/ตัวกรอง/รายการงาน/รายชื่อทีมเปลี่ยน เพื่อไม่ให้ document.write ทับขณะกำลังเลือกทีมซ่อม
   useEffect(() => {
-    if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
+    const win = externalPendingWinRef.current;
+    if (!win || win.closed || !selectedDmaZone) return;
+
+    const snapshot = JSON.stringify({
+      zoneId: selectedDmaZone.id,
+      ways: selectedWaysReport,
+      count: displayedPendingJobsInDma.length,
+      waysChoices: waysReportChoices,
+      teams: teamNamesFromTable
+    });
+
+    if (snapshot !== pendingWinSnapshotRef.current) {
+      pendingWinSnapshotRef.current = snapshot;
       renderPendingJobsInNewWindow(
-        externalPendingWinRef.current,
+        win,
         selectedDmaZone,
         displayedPendingJobsInDma,
         selectedWaysReport,
@@ -2313,11 +2419,9 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     displayedPendingJobsInDma,
     waysReportChoices,
     teamNamesFromTable,
+    selectedDmaZone,
     selectedRowKeys,
     batchSelectedTeam,
-    customTeamAssignments,
-    actionDmaUpdatedKeys,
-    selectedDmaZone,
     renderPendingJobsInNewWindow
   ]);
 
@@ -2653,7 +2757,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   <th className="p-3 font-bold">วันเวลารับแจ้ง</th>
                   <th className="p-3 font-bold">สถานที่ / รายละเอียด</th>
                   <th className="p-3 font-bold">WaysReport</th>
-                  <th className="p-3 font-bold">ทีมซ่อมปัจจุบัน</th>
+                  <th className="p-3 font-bold">ทีมซ่อมปัจจุบัน / เลือกทีมซ่อมใหม่</th>
                   <th className="p-3 font-bold text-center">ActionDma</th>
                 </tr>
               </thead>
@@ -2683,7 +2787,27 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                       <td className="p-3 text-slate-600">{formatThaiDateTime(job.Timestamp || job.timestamp)}</td>
                       <td className="p-3 text-slate-800 font-medium">{job.Location || '-'}</td>
                       <td className="p-3">{wayVal}</td>
-                      <td className="p-3 font-bold text-indigo-800">{currentTech}</td>
+                      <td className="p-3">
+                        <select
+                          value={currentTech === '-' ? '' : currentTech}
+                          onChange={(e) => {
+                            const nextTeam = e.target.value;
+                            setCustomTeamAssignments((prev) => ({ ...prev, [rowKey]: nextTeam }));
+                            setSelectedRowKeys((prev) => (prev.includes(rowKey) ? prev : [...prev, rowKey]));
+                            setBatchSelectedTeam(nextTeam);
+                            setSaveSuccessMessage('');
+                          }}
+                          className="bg-white border border-indigo-200 rounded-lg px-2 py-1 text-xs font-bold text-indigo-900 cursor-pointer max-w-[260px]"
+                        >
+                          <option value="">-- เลือกทีมซ่อม --</option>
+                          {currentTech && currentTech !== '-' && !teamNamesFromTable.includes(currentTech) && (
+                            <option value={currentTech}>{currentTech}</option>
+                          )}
+                          {teamNamesFromTable.map((teamName) => (
+                            <option key={teamName} value={teamName}>{teamName}</option>
+                          ))}
+                        </select>
+                      </td>
                       <td className="p-3 text-center">
                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold text-[11px] border ${
                           currentAction
@@ -3053,10 +3177,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   <Popup>
                     <FireHydrantPopupContent
                       hydrant={hydrant}
-                      savedLog={
-                        hydrantFlushLogs[hydrant.id] ||
-                        hydrantFlushLogs[String(hydrant.hydrantCode || '').toUpperCase()]
-                      }
+                      savedLog={findHydrantFlushLog(hydrantFlushLogs, hydrant)}
                       onSaveFlushLog={handleSaveHydrantFlushLog}
                     />
                   </Popup>
@@ -3250,10 +3371,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           >
             <FireHydrantPopupContent
               hydrant={editingHydrant}
-              savedLog={
-                hydrantFlushLogs[editingHydrant.id] ||
-                hydrantFlushLogs[String(editingHydrant.hydrantCode || '').toUpperCase()]
-              }
+              savedLog={findHydrantFlushLog(hydrantFlushLogs, editingHydrant)}
               onSaveFlushLog={handleSaveHydrantFlushLog}
               onClose={() => setEditingHydrant(null)}
             />
