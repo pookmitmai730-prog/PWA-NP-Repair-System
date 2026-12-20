@@ -13,6 +13,10 @@ const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLh
 const TEAMS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
 const TEAMS_SHEET_GID = "92380056";
 
+// 📊 ข้อมูลชีต HydrantFlushLogs ใน Google Sheets (PWA_Repair_Database_V2)
+const FLUSH_LOGS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
+const FLUSH_LOGS_SHEET_GID = "1539224571";
+
 // 🗺️ พาธไฟล์ขอบเขตพื้นที่ DMA, จุดดับเพลิง, เส้นแนวท่อ และประตูน้ำ (.gpkg) ในโฟลเดอร์ public/
 const DMA_GPKG_URL = "/B5522027_DMA_BOUNDARY.gpkg";
 const FIREHYDRANT_GPKG_URL = "/B5522027_FIREHYDRANT.gpkg";
@@ -109,6 +113,52 @@ const toBangkokDateTimeLocalStr = (dateObj) => {
   const h = parts.find(p => p.type === 'hour')?.value || '00';
   const min = parts.find(p => p.type === 'minute')?.value || '00';
   return `${y}-${m}-${d}T${h}:${min}`;
+};
+
+// แปลงวันที่จากชีต HydrantFlushLogs (รองรับ Date string, พ.ศ. ภาษาไทย และ ISO) ให้เป็นรูปแบบ datetime-local
+const parseSheetDateTimeToLocalInput = (rawVal) => {
+  if (!rawVal) return '';
+  const str = String(rawVal).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(str)) {
+    return str.slice(0, 16);
+  }
+  const thaiMonths = {
+    'มกราคม': '01', 'กุมภาพันธ์': '02', 'มีนาคม': '03', 'เมษายน': '04',
+    'พฤษภาคม': '05', 'มิถุนายน': '06', 'กรกฎาคม': '07', 'สิงหาคม': '08',
+    'กันยายน': '09', 'ตุลาคม': '10', 'พฤศจิกายน': '11', 'ธันวาคม': '12'
+  };
+  const thaiMatch = str.match(/(\d{1,2})\s+([^\s]+)\s+(\d{4})(?:.*?(\d{1,2})[:.](\d{2}))?/);
+  if (thaiMatch && thaiMonths[thaiMatch[2]]) {
+    const day = thaiMatch[1].padStart(2, '0');
+    const month = thaiMonths[thaiMatch[2]];
+    let year = parseInt(thaiMatch[3], 10);
+    if (year > 2400) year -= 543;
+    const hh = (thaiMatch[4] || '00').padStart(2, '0');
+    const mm = (thaiMatch[5] || '00').padStart(2, '0');
+    return `${year}-${month}-${day}T${hh}:${mm}`;
+  }
+  const d = new Date(str);
+  if (!isNaN(d.getTime())) {
+    return toBangkokDateTimeLocalStr(d);
+  }
+  return '';
+};
+
+const normalizePhotoObj = (val) => {
+  if (!val) return null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === '-') return null;
+    return { name: 'รูปภาพเดิม', dataUrl: trimmed, originalUrl: trimmed, isExisting: true };
+  }
+  if (typeof val === 'object' && val.dataUrl) {
+    return {
+      ...val,
+      originalUrl: val.originalUrl || val.dataUrl,
+      isExisting: val.isExisting !== false
+    };
+  }
+  return null;
 };
 
 // 🖼️ ย่อขนาดรูปภาพฝั่ง Client ก่อนแปลงเป็น Base64 เพื่อให้ส่งไป Google Apps Script ได้ไวและเสถียร
@@ -247,6 +297,125 @@ const fetchTeamsFromGoogleSheet = async () => {
   });
 
   return list;
+};
+
+// 📥 ดึงข้อมูลบันทึกการระบายตะกอนจากชีต HydrantFlushLogs (พร้อมรูปภาพทั้ง 3 ช่วง)
+const fetchHydrantFlushLogsFromSheet = async () => {
+  try {
+    const appRes = await fetch(`${WEB_APP_URL}?action=hydrantFlushLogs`, { cache: 'no-store' });
+    if (appRes.ok) {
+      const appData = await appRes.json();
+      const rawList = Array.isArray(appData)
+        ? appData
+        : Array.isArray(appData?.data)
+        ? appData.data
+        : Array.isArray(appData?.logs)
+        ? appData.logs
+        : [];
+      if (rawList.length > 0) {
+        const map = {};
+        rawList.forEach((item) => {
+          const code = String(item.HydrantCode || item.hydrantCode || '').trim();
+          const id = String(item.HydrantID || item.hydrantId || code).trim();
+          if (!code && !id) return;
+          const record = {
+            flushId: item.FlushID || item.flushId || '',
+            hydrantId: id,
+            hydrantCode: code,
+            dmaZone: item.DmaZone || item.dmaZone || '',
+            lat: parseFloat(item.Latitude || item.lat) || 0,
+            lng: parseFloat(item.Longitude || item.lng) || 0,
+            coordinates: item.Coordinates || item.coordinates || '',
+            pressure: String(item.PressureBar ?? item.pressure ?? '1.00'),
+            orificeDiameterMm: String(item.OrificeDiameterMm ?? item.orificeDiameterMm ?? '100'),
+            dischargeCoeff: parseFloat(item.DischargeCoeff ?? item.dischargeCoeff ?? 0.62) || 0.62,
+            flushStartTime: parseSheetDateTimeToLocalInput(item.FlushStartTime || item.flushStartTime),
+            flushEndTime: parseSheetDateTimeToLocalInput(item.FlushEndTime || item.flushEndTime),
+            durationMinutes: parseFloat(item.DurationMinutes ?? item.durationMinutes ?? 0) || 0,
+            flowRateM3PerHr: parseFloat(item.FlowRateM3PerHr ?? item.flowRateM3PerHr ?? 0) || 0,
+            flushVolume: String(item.FlushVolume ?? item.flushVolume ?? ''),
+            photos: {
+              before: normalizePhotoObj(item.PhotoBefore || item.photoBefore || item.BeforePhoto || item.ImageBefore || item.BeforeUrl || item.photos?.before),
+              during: normalizePhotoObj(item.PhotoDuring || item.photoDuring || item.DuringPhoto || item.ImageDuring || item.DuringUrl || item.photos?.during),
+              after: normalizePhotoObj(item.PhotoAfter || item.photoAfter || item.AfterPhoto || item.ImageAfter || item.AfterUrl || item.photos?.after)
+            }
+          };
+          if (id) map[id] = record;
+          if (code) map[code.toUpperCase()] = record;
+        });
+        return map;
+      }
+    }
+  } catch (err) {
+    console.warn("Fallback to gviz for HydrantFlushLogs:", err);
+  }
+
+  const gvizUrl = `https://docs.google.com/spreadsheets/d/${FLUSH_LOGS_SHEET_ID}/gviz/tq?tqx=out:json&gid=${FLUSH_LOGS_SHEET_GID}`;
+  const response = await fetch(gvizUrl, { cache: 'no-store' });
+  if (!response.ok) return {};
+
+  const rawText = await response.text();
+  const jsonMatch = rawText.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?\s*$/);
+  if (!jsonMatch || !jsonMatch[1]) return {};
+
+  const parsed = JSON.parse(jsonMatch[1]);
+  const cols = parsed?.table?.cols || [];
+  const rows = parsed?.table?.rows || [];
+
+  const colIndexMap = {};
+  cols.forEach((col, idx) => {
+    const key = String(col?.label || col?.id || '').trim().toLowerCase();
+    if (key) colIndexMap[key] = idx;
+  });
+
+  const getCell = (cells, keys, fallbackIdx = -1) => {
+    for (const k of keys) {
+      const idx = colIndexMap[k];
+      if (idx !== undefined && cells[idx]) {
+        return cells[idx].f ?? cells[idx].v ?? '';
+      }
+    }
+    if (fallbackIdx >= 0 && cells[fallbackIdx]) {
+      return cells[fallbackIdx].f ?? cells[fallbackIdx].v ?? '';
+    }
+    return '';
+  };
+
+  const map = {};
+  rows.forEach((r) => {
+    const cells = r?.c || [];
+    const flushId = String(getCell(cells, ['flushid'], 0)).trim();
+    const hydrantId = String(getCell(cells, ['hydrantid'], 1)).trim();
+    const hydrantCode = String(getCell(cells, ['hydrantcode'], 2)).trim();
+    if (!hydrantCode || hydrantCode.toLowerCase() === 'hydrantcode') return;
+
+    const record = {
+      flushId,
+      hydrantId: hydrantId || hydrantCode,
+      hydrantCode,
+      dmaZone: String(getCell(cells, ['dmazone'], 3)).trim(),
+      lat: parseFloat(getCell(cells, ['latitude'], 4)) || 0,
+      lng: parseFloat(getCell(cells, ['longitude'], 5)) || 0,
+      coordinates: String(getCell(cells, ['coordinates'], 6)).trim(),
+      pressure: String(getCell(cells, ['pressurebar', 'pressure'], 7) || '1.00').trim(),
+      orificeDiameterMm: String(getCell(cells, ['orificediametermm', 'orificediameter'], 8) || '100').trim(),
+      dischargeCoeff: parseFloat(getCell(cells, ['dischargecoeff'], 9)) || 0.62,
+      flushStartTime: parseSheetDateTimeToLocalInput(getCell(cells, ['flushstarttime'], 10)),
+      flushEndTime: parseSheetDateTimeToLocalInput(getCell(cells, ['flushendtime'], 11)),
+      durationMinutes: parseFloat(getCell(cells, ['durationminutes', 'duration'], 12)) || 0,
+      flowRateM3PerHr: parseFloat(getCell(cells, ['flowratem3perhr'], 13)) || 0,
+      flushVolume: String(getCell(cells, ['flushvolume', 'volumem3'], 14)).trim(),
+      photos: {
+        before: normalizePhotoObj(getCell(cells, ['photobefore', 'beforephoto', 'imgbefore', 'imagebefore', 'beforeurl'], 15)),
+        during: normalizePhotoObj(getCell(cells, ['photoduring', 'duringphoto', 'imgduring', 'imageduring', 'duringurl'], 16)),
+        after: normalizePhotoObj(getCell(cells, ['photoafter', 'afterphoto', 'imgafter', 'imageafter', 'afterurl'], 17))
+      }
+    };
+    map[record.hydrantId] = record;
+    map[hydrantCode.toUpperCase()] = record;
+  });
+
+  return map;
 };
 
 const applyCustomZoneOverride = (rawLabel) => {
@@ -550,7 +719,7 @@ const calculateDailyFlowRate = (sizeMm, pressureBar) => {
 };
 
 // 🚿 คำนวณปริมาณน้ำระบายตะกอนตามหลักชลศาสตร์ (Orifice Discharge: Q = Cd * A * sqrt(2 * dP / rho), V = Q * t)
-const calculateFlushVolumeM3 = ({ startTimeStr, endTimeStr, pressureBar, orificeDiameterMm = 65, dischargeCoeff = 0.62 }) => {
+const calculateFlushVolumeM3 = ({ startTimeStr, endTimeStr, pressureBar, orificeDiameterMm = 100, dischargeCoeff = 0.62 }) => {
   const startMs = new Date(startTimeStr).getTime();
   const endMs = new Date(endTimeStr).getTime();
   const pressure = parseFloat(pressureBar);
@@ -869,8 +1038,8 @@ const loadValvesFromGpkg = (url) =>
     return valves;
   });
 
-// 🔥 Component ย่อยสำหรับ Popup จุดดับเพลิง
-function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
+// 🔥 Component ย่อยสำหรับ Popup จุดดับเพลิง และ Modal แก้ไขข้อมูลระบายตะกอน
+function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose }) {
   const defaultPressure = useMemo(() => {
     const attrPressure = parseFloat(hydrant?.attrs?.pressure ?? hydrant?.attrs?.PRESSURE ?? '');
     return !isNaN(attrPressure) && attrPressure > 0 ? String(attrPressure) : '1.00';
@@ -879,16 +1048,22 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
   const defaultStartTime = useMemo(() => toBangkokDateTimeLocalStr(new Date()), []);
   const defaultEndTime = useMemo(() => toBangkokDateTimeLocalStr(new Date(Date.now() + 10 * 60 * 1000)), []);
 
-  const coordText = `${hydrant.lat.toFixed(6)}, ${hydrant.lng.toFixed(6)}`;
+  const coordText = `${Number(hydrant.lat || 0).toFixed(6)}, ${Number(hydrant.lng || 0).toFixed(6)}`;
 
   const [pressureInput, setPressureInput] = useState(savedLog?.pressure ?? defaultPressure);
-  const [orificeDiaMm, setOrificeDiaMm] = useState(savedLog?.orificeDiameterMm ?? '65');
+  const [orificeDiaMm, setOrificeDiaMm] = useState(savedLog?.orificeDiameterMm ?? '100');
   const [flushStartTimeInput, setFlushStartTimeInput] = useState(savedLog?.flushStartTime ?? savedLog?.flushTime ?? defaultStartTime);
   const [flushEndTimeInput, setFlushEndTimeInput] = useState(savedLog?.flushEndTime ?? defaultEndTime);
   const [photos, setPhotos] = useState({
-    before: savedLog?.photos?.before ?? null,
-    during: savedLog?.photos?.during ?? null,
-    after: savedLog?.photos?.after ?? null
+    before: normalizePhotoObj(savedLog?.photos?.before),
+    during: normalizePhotoObj(savedLog?.photos?.during),
+    after: normalizePhotoObj(savedLog?.photos?.after)
+  });
+  // เก็บรายการ URL/อ้างอิงรูปภาพเดิมที่ถูกลบหรือถูกเปลี่ยนรูปใหม่ เพื่อสั่งลบออกจากฐานข้อมูล/Drive ตอนกดบันทึก
+  const [deletedPhotos, setDeletedPhotos] = useState({
+    before: null,
+    during: null,
+    after: null
   });
   const [savedNotice, setSavedNotice] = useState('');
   const [isSavingFlush, setIsSavingFlush] = useState(false);
@@ -896,15 +1071,22 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
   useEffect(() => {
     if (savedLog) {
       setPressureInput(savedLog.pressure ?? defaultPressure);
-      setOrificeDiaMm(savedLog.orificeDiameterMm ?? '65');
-      setFlushStartTimeInput(savedLog.flushStartTime ?? savedLog.flushTime ?? defaultStartTime);
-      setFlushEndTimeInput(savedLog.flushEndTime ?? defaultEndTime);
+      setOrificeDiaMm(savedLog.orificeDiameterMm ?? '100');
+      setFlushStartTimeInput(savedLog.flushStartTime || savedLog.flushTime || defaultStartTime);
+      setFlushEndTimeInput(savedLog.flushEndTime || defaultEndTime);
       setPhotos({
-        before: savedLog.photos?.before ?? null,
-        during: savedLog.photos?.during ?? null,
-        after: savedLog.photos?.after ?? null
+        before: normalizePhotoObj(savedLog.photos?.before),
+        during: normalizePhotoObj(savedLog.photos?.during),
+        after: normalizePhotoObj(savedLog.photos?.after)
       });
+    } else {
+      setPressureInput(defaultPressure);
+      setOrificeDiaMm('100');
+      setFlushStartTimeInput(defaultStartTime);
+      setFlushEndTimeInput(defaultEndTime);
+      setPhotos({ before: null, during: null, after: null });
     }
+    setDeletedPhotos({ before: null, during: null, after: null });
   }, [savedLog, defaultPressure, defaultStartTime, defaultEndTime]);
 
   const calcResult = useMemo(() => {
@@ -926,13 +1108,24 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
 
     try {
       const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
-      setPhotos((prev) => ({
-        ...prev,
-        [stageKey]: {
-          name: file.name,
-          dataUrl: compressedDataUrl
+      // ถ้ารูปเดิมเป็นรูปจากฐานข้อมูล ให้บันทึกลง deletedPhotos เพื่อสั่งลบภาพเดิมออกจากฐานข้อมูลเมื่อกดบันทึก
+      setPhotos((prev) => {
+        const oldPhoto = prev[stageKey];
+        if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
+          setDeletedPhotos((delPrev) => ({
+            ...delPrev,
+            [stageKey]: oldPhoto.originalUrl
+          }));
         }
-      }));
+        return {
+          ...prev,
+          [stageKey]: {
+            name: file.name,
+            dataUrl: compressedDataUrl,
+            isExisting: false
+          }
+        };
+      });
       setSavedNotice('');
     } catch (err) {
       console.error('Error reading/compressing flush photo:', err);
@@ -942,10 +1135,19 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
   const handleRemovePhoto = (stageKey, e) => {
     e.preventDefault();
     e.stopPropagation();
-    setPhotos((prev) => ({
-      ...prev,
-      [stageKey]: null
-    }));
+    setPhotos((prev) => {
+      const oldPhoto = prev[stageKey];
+      if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
+        setDeletedPhotos((delPrev) => ({
+          ...delPrev,
+          [stageKey]: oldPhoto.originalUrl
+        }));
+      }
+      return {
+        ...prev,
+        [stageKey]: null
+      };
+    });
     setSavedNotice('');
   };
 
@@ -954,11 +1156,12 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
     e.stopPropagation();
 
     const record = {
+      flushId: savedLog?.flushId || '',
       hydrantId: hydrant.id,
       hydrantCode: hydrant.hydrantCode,
       coordinates: coordText,
-      lat: hydrant.lat,
-      lng: hydrant.lng,
+      lat: Number(hydrant.lat || 0),
+      lng: Number(hydrant.lng || 0),
       pressure: pressureInput,
       orificeDiameterMm: orificeDiaMm,
       dischargeCoeff: 0.62,
@@ -969,6 +1172,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
       flowRateM3PerHr: calcResult.isValid ? Number(calcResult.flowRateM3PerHr.toFixed(3)) : 0,
       flushVolume: autoFlushVolumeText,
       photos,
+      deletedPhotos,
       updatedAt: new Date().toISOString()
     };
 
@@ -976,6 +1180,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
       setIsSavingFlush(true);
       try {
         await onSaveFlushLog(record);
+        setDeletedPhotos({ before: null, during: null, after: null });
         setSavedNotice('บันทึกข้อมูลและรูปภาพลงฐานข้อมูล (HydrantFlushLogs) เรียบร้อยแล้ว');
       } finally {
         setIsSavingFlush(false);
@@ -988,13 +1193,26 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[300px] max-h-[430px] overflow-y-auto pr-1"
+      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[340px] max-h-[480px] overflow-y-auto pr-1"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-        <span className="font-bold text-orange-700 text-xs">ข้อมูลจุดดับเพลิง / ระบายตะกอน</span>
-        <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
-          จุดดับเพลิง
+        <span className="font-bold text-orange-700 text-xs">
+          {savedLog ? 'แก้ไขข้อมูลระบายตะกอน' : 'ข้อมูลจุดดับเพลิง / ระบายตะกอน'}
         </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+            {savedLog?.flushId ? savedLog.flushId : 'จุดดับเพลิง'}
+          </span>
+          {typeof onClose === 'function' && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-700 p-0.5 rounded cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 1. รหัสดับเพลิง */}
@@ -1137,6 +1355,16 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
                   className="w-full h-20 object-cover rounded border border-slate-200"
                 />
               )}
+              {deletedPhotos[stage.key] && !currentPhoto && (
+                <p className="text-[10px] text-rose-600 font-semibold">
+                  ภาพเดิมจะถูกลบออกจากฐานข้อมูลเมื่อกดบันทึก
+                </p>
+              )}
+              {deletedPhotos[stage.key] && currentPhoto && (
+                <p className="text-[10px] text-amber-700 font-semibold">
+                  ภาพเดิมจะถูกลบออกจากฐานข้อมูลและแทนที่ด้วยภาพใหม่เมื่อกดบันทึก
+                </p>
+              )}
             </div>
           );
         })}
@@ -1149,7 +1377,7 @@ function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog }) {
         className="w-full bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-50"
       >
         <Save className="w-3.5 h-3.5" />
-        {isSavingFlush ? 'กำลังบันทึก...' : 'บันทึก'}
+        {isSavingFlush ? 'กำลังบันทึก...' : savedLog ? 'บันทึกการแก้ไข' : 'บันทึก'}
       </button>
 
       {savedNotice && (
@@ -1185,6 +1413,11 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [showFireHydrants, setShowFireHydrants] = useState(false);
   const hasLoadedHydrantsRef = useRef(false);
   const [hydrantFlushLogs, setHydrantFlushLogs] = useState({});
+
+  // 🔍 สถานะค้นหาจุดดับเพลิงจากรหัสดับเพลิงเพื่อแก้ไขข้อมูลระบายตะกอน
+  const [hydrantSearchCode, setHydrantSearchCode] = useState('');
+  const [hydrantSearchMessage, setHydrantSearchMessage] = useState('');
+  const [editingHydrant, setEditingHydrant] = useState(null);
 
   const [pipes, setPipes] = useState([]);
   const [loadingPipes, setLoadingPipes] = useState(false);
@@ -1225,6 +1458,20 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
   const todayStr = toBangkokDateStr(new Date());
 
+  const fetchFlushLogsList = useCallback(async () => {
+    try {
+      const logsMap = await fetchHydrantFlushLogsFromSheet();
+      if (logsMap && typeof logsMap === 'object') {
+        setHydrantFlushLogs((prev) => ({
+          ...prev,
+          ...logsMap
+        }));
+      }
+    } catch (err) {
+      console.error('Error loading HydrantFlushLogs:', err);
+    }
+  }, []);
+
   const handleSaveHydrantFlushLog = useCallback(async (record) => {
     const matchedZone = dmaZones.find((z) =>
       isPointInPolygon({ lat: record.lat, lng: record.lng }, z.paths)
@@ -1232,13 +1479,16 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     const enrichedRecord = {
       ...record,
-      dmaZone: matchedZone?.name || 'นอกเขต DMA / ไม่ระบุ'
+      dmaZone: matchedZone?.name || record.dmaZone || 'นอกเขต DMA / ไม่ระบุ'
     };
 
-    setHydrantFlushLogs((prev) => ({
-      ...prev,
-      [record.hydrantId]: enrichedRecord
-    }));
+    setHydrantFlushLogs((prev) => {
+      const next = { ...prev, [record.hydrantId]: enrichedRecord };
+      if (record.hydrantCode) {
+        next[record.hydrantCode.toUpperCase()] = enrichedRecord;
+      }
+      return next;
+    });
 
     try {
       await fetch(WEB_APP_URL, {
@@ -1247,6 +1497,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'saveHydrantFlush',
+          deleteOldPhotos: true,
+          deletedPhotos: record.deletedPhotos || {},
           payload: enrichedRecord,
           ...enrichedRecord
         })
@@ -1255,6 +1507,74 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       console.error('Error syncing hydrant flush log to Google Sheet:', err);
     }
   }, [dmaZones]);
+
+  const handleSearchHydrantByCode = async () => {
+    const q = hydrantSearchCode.trim().toUpperCase();
+    if (!q) {
+      setHydrantSearchMessage('กรุณากรอกรหัสดับเพลิง เช่น FH-009');
+      return;
+    }
+    setHydrantSearchMessage('');
+
+    // ค้นหาจากตาราง HydrantFlushLogs ก่อน (หรือรีเฟรชถ้ายังไม่มีในแคช)
+    let matchedLog =
+      hydrantFlushLogs[q] ||
+      Object.values(hydrantFlushLogs).find(
+        (l) => String(l?.hydrantCode || '').trim().toUpperCase() === q
+      );
+
+    if (!matchedLog) {
+      try {
+        const freshLogs = await fetchHydrantFlushLogsFromSheet();
+        setHydrantFlushLogs((prev) => ({ ...prev, ...freshLogs }));
+        matchedLog =
+          freshLogs[q] ||
+          Object.values(freshLogs).find(
+            (l) => String(l?.hydrantCode || '').trim().toUpperCase() === q
+          );
+      } catch (err) {
+        console.error('Error refreshing flush logs during search:', err);
+      }
+    }
+
+    // ค้นหาจากเลเยอร์จุดดับเพลิง .gpkg
+    let matchedHydrant = fireHydrants.find(
+      (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
+    );
+
+    if (!matchedHydrant && !hasLoadedHydrantsRef.current) {
+      try {
+        const loaded = await loadFireHydrantsFromGpkg(FIREHYDRANT_GPKG_URL);
+        setFireHydrants(loaded);
+        hasLoadedHydrantsRef.current = true;
+        matchedHydrant = loaded.find(
+          (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
+        );
+      } catch (err) {
+        console.error('Error loading hydrants during search:', err);
+      }
+    }
+
+    if (matchedHydrant || matchedLog) {
+      const targetHydrant = matchedHydrant || {
+        id: matchedLog.hydrantId,
+        hydrantCode: matchedLog.hydrantCode || q,
+        title: matchedLog.hydrantCode || q,
+        lat: matchedLog.lat || 0,
+        lng: matchedLog.lng || 0,
+        attrs: {}
+      };
+      setEditingHydrant(targetHydrant);
+      setHydrantSearchMessage(
+        matchedLog
+          ? `พบข้อมูลเดิมในตาราง HydrantFlushLogs (${matchedLog.flushId || targetHydrant.hydrantCode})`
+          : `พบจุดดับเพลิง ${targetHydrant.hydrantCode} (ยังไม่มีประวัติบันทึกเดิม)`
+      );
+    } else {
+      setEditingHydrant(null);
+      setHydrantSearchMessage(`ไม่พบรหัสดับเพลิง "${q}" ในแผนที่หรือตาราง HydrantFlushLogs`);
+    }
+  };
 
   useEffect(() => {
     const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
@@ -1626,7 +1946,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   useEffect(() => {
     fetchDmaBoundaries();
     fetchTeamsList();
-  }, []);
+    fetchFlushLogsList();
+  }, [fetchFlushLogsList]);
 
   useEffect(() => {
     if (showFireHydrants && !hasLoadedHydrantsRef.current) fetchFireHydrants();
@@ -1765,8 +2086,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           .topbar h1 { margin: 0; font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
           .badge-dot { width: 12px; height: 12px; border-radius: 50%; background: ${escapeHtml(zone.color || '#38bdf8')}; border: 2px solid #fff; display: inline-block; }
           .topbar p { margin: 4px 0 0; font-size: 13px; color: #dbeafe; }
-          .btn-close { background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.3); padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
-          .btn-close:hover { background: rgba(255,255,255,0.26); }
           .controls { max-width: 1360px; margin: 20px auto 0; padding: 0 20px; }
           .control-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; box-shadow: 0 2px 8px rgba(15,23,42,0.04); }
           .control-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -1791,7 +2110,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             <h1><span class="badge-dot"></span> จุดซ่อมที่ยังไม่ดำเนินการ — ${escapeHtml(zone.name)}</h1>
             <p>แสดง ${rows.length} รายการ • เลือกไว้ ${selectedKeys.length} รายการ • เลือกทีมซ่อมแล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดต ActionDma = "${escapeHtml(zone.name)}"</p>
           </div>
-          <button type="button" class="btn-close" onclick="window.close()">ปิดหน้าต่างนี้</button>
         </div>
 
         <div class="controls">
@@ -2188,6 +2506,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               fetchJobsFromSheet();
               fetchDmaBoundaries();
               fetchTeamsList();
+              fetchFlushLogsList();
               if (showFireHydrants || hasLoadedHydrantsRef.current) fetchFireHydrants();
               if (showPipes || hasLoadedPipesRef.current) fetchPipes();
               if (showValves || hasLoadedValvesRef.current) fetchValves();
@@ -2491,6 +2810,46 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </div>
         </div>
 
+        {/* 🔍 ช่องค้นหาจุดดับเพลิงจากรหัสดับเพลิง — แสดงเฉพาะตอนที่เลือกแสดงข้อมูลดับเพลิง */}
+        {showFireHydrants && (
+          <div className="bg-orange-50/70 border border-orange-200/80 px-3 py-2 rounded-2xl flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
+              <Flame className="w-4 h-4 text-orange-600 shrink-0" />
+              <span className="text-xs font-bold text-orange-800">ค้นหาจุดดับเพลิง (แก้ไขระบายตะกอน):</span>
+              <input
+                type="text"
+                value={hydrantSearchCode}
+                onChange={(e) => setHydrantSearchCode(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleSearchHydrantByCode(); }}
+                placeholder="กรอกรหัสดับเพลิง เช่น FH-009"
+                className="bg-white border border-orange-300 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-slate-800 w-52 outline-none focus:ring-2 focus:ring-orange-400/40"
+              />
+              <button
+                type="button"
+                onClick={handleSearchHydrantByCode}
+                className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition"
+              >
+                <Search className="w-3.5 h-3.5" />
+                ค้นหา / แก้ไข
+              </button>
+              {hydrantSearchCode && (
+                <button
+                  type="button"
+                  onClick={() => { setHydrantSearchCode(''); setHydrantSearchMessage(''); setEditingHydrant(null); }}
+                  className="text-xs text-slate-500 hover:text-slate-700 font-bold px-2 py-1 cursor-pointer"
+                >
+                  ล้าง
+                </button>
+              )}
+            </div>
+            {hydrantSearchMessage && (
+              <span className="text-[11px] font-bold text-orange-800 bg-white border border-orange-200 px-2.5 py-1 rounded-xl">
+                {hydrantSearchMessage}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* คำอธิบายสีขนาดเส้นท่อเมื่อเปิดแสดงเลเยอร์เส้นแนวท่อ */}
         {showPipes && (
           <div className="bg-sky-50/70 border border-sky-200/80 px-3 py-2 rounded-2xl flex items-center gap-3 flex-wrap text-[11px] font-semibold text-slate-700">
@@ -2694,7 +3053,10 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   <Popup>
                     <FireHydrantPopupContent
                       hydrant={hydrant}
-                      savedLog={hydrantFlushLogs[hydrant.id]}
+                      savedLog={
+                        hydrantFlushLogs[hydrant.id] ||
+                        hydrantFlushLogs[String(hydrant.hydrantCode || '').toUpperCase()]
+                      }
                       onSaveFlushLog={handleSaveHydrantFlushLog}
                     />
                   </Popup>
@@ -2875,6 +3237,29 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </aside>
         </div>
       </div>
+
+      {/* 🪟 Modal แก้ไขข้อมูลการระบายตะกอนเมื่อค้นหาด้วยรหัสดับเพลิง */}
+      {editingHydrant && (
+        <div
+          className="fixed inset-0 z-[2000] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditingHydrant(null)}
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 max-w-md w-full"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <FireHydrantPopupContent
+              hydrant={editingHydrant}
+              savedLog={
+                hydrantFlushLogs[editingHydrant.id] ||
+                hydrantFlushLogs[String(editingHydrant.hydrantCode || '').toUpperCase()]
+              }
+              onSaveFlushLog={handleSaveHydrantFlushLog}
+              onClose={() => setEditingHydrant(null)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
