@@ -28,7 +28,14 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
 
   const [jobToDelete, setJobToDelete] = useState(null);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const toLocalDateStr = (dateObj) => {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const todayStr = toLocalDateStr(new Date());
 
   const normalizeTeamKey = (name) => {
     let clean = String(name || '').trim();
@@ -136,10 +143,11 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
   // 📅 ฟังก์ชันแปลงรูปแบบวันที่และเวลาเป็นภาษาไทยเต็มรูปแบบ
   const formatThaiDate = (dateInput) => {
     if (!dateInput || dateInput === '-') return '-';
-    let date = new Date(dateInput);
-    if (isNaN(date.getTime())) {
-      return dateInput; 
+    const parsed = parseJobDate(dateInput);
+    if (parsed.getTime() === 0) {
+      return dateInput;
     }
+    const date = parsed;
 
     const thaiMonths = [
       'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -159,19 +167,70 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     return `${day} ${month} ${year} เวลา ${hours}.${minutes} น.`;
   };
 
+  const THAI_MONTH_MAP = {
+    'มกราคม': 0, 'ม.ค.': 0, 'มค': 0,
+    'กุมภาพันธ์': 1, 'ก.พ.': 1, 'กพ': 1,
+    'มีนาคม': 2, 'มี.ค.': 2, 'มีค': 2,
+    'เมษายน': 3, 'เม.ย.': 3, 'เมย': 3,
+    'พฤษภาคม': 4, 'พ.ค.': 4, 'พค': 4,
+    'มิถุนายน': 5, 'มิ.ย.': 5, 'มิย': 5,
+    'กรกฎาคม': 6, 'ก.ค.': 6, 'กค': 6,
+    'สิงหาคม': 7, 'ส.ค.': 7, 'สค': 7,
+    'กันยายน': 8, 'ก.ย.': 8, 'กย': 8,
+    'ตุลาคม': 9, 'ต.ค.': 9, 'ตค': 9,
+    'พฤศจิกายน': 10, 'พ.ย.': 10, 'พย': 10,
+    'ธันวาคม': 11, 'ธ.ค.': 11, 'ธค': 11
+  };
+
   const parseJobDate = (rawDate) => {
     if (!rawDate || rawDate === '-') return new Date(0);
-    let parsedDate;
-    if (typeof rawDate === 'string' && rawDate.includes('/')) {
-      const parts = rawDate.split(' ')[0].split('/');
-      if (parts.length === 3) {
-        let year = parseInt(parts[2], 10);
-        if (year > 2400) year -= 543; // แปลงปี พ.ศ. เป็น ค.ศ.
-        parsedDate = new Date(`${year}-${parts[1]}-${parts[0]}`);
-      }
-    } else {
-      parsedDate = new Date(rawDate);
+    if (rawDate instanceof Date) {
+      return isNaN(rawDate.getTime()) ? new Date(0) : rawDate;
     }
+
+    const str = String(rawDate).trim();
+    if (!str) return new Date(0);
+
+    // รองรับรูปแบบภาษาไทยจาก Google Sheets เช่น "18 ธันวาคม 2569 เวลา 08.57 น." หรือ "21 ธ.ค. 2569 13:59"
+    const thaiMatch = str.match(
+      /(\d{1,2})\s+([ก-์\.]+)\s+(\d{4})(?:\s*(?:เวลา)?\s*(\d{1,2})[.:](\d{2})(?::(\d{2}))?)?/
+    );
+    if (thaiMatch) {
+      const day = parseInt(thaiMatch[1], 10);
+      const monthKey = thaiMatch[2].trim();
+      const monthIdx = THAI_MONTH_MAP[monthKey];
+      if (monthIdx !== undefined) {
+        let year = parseInt(thaiMatch[3], 10);
+        if (year > 2400) year -= 543;
+        const hours = thaiMatch[4] ? parseInt(thaiMatch[4], 10) : 0;
+        const minutes = thaiMatch[5] ? parseInt(thaiMatch[5], 10) : 0;
+        const seconds = thaiMatch[6] ? parseInt(thaiMatch[6], 10) : 0;
+        const d = new Date(year, monthIdx, day, hours, minutes, seconds);
+        return isNaN(d.getTime()) ? new Date(0) : d;
+      }
+    }
+
+    if (str.includes('/')) {
+      const [datePart, timePart] = str.split(/\s+/);
+      const parts = datePart.split('/');
+      if (parts.length === 3) {
+        const day = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10) - 1;
+        let year = parseInt(parts[2], 10);
+        if (year > 2400) year -= 543;
+        let hours = 0, minutes = 0, seconds = 0;
+        if (timePart) {
+          const tParts = timePart.replace('น.', '').split(/[.:]/);
+          hours = parseInt(tParts[0] || '0', 10);
+          minutes = parseInt(tParts[1] || '0', 10);
+          seconds = parseInt(tParts[2] || '0', 10);
+        }
+        const d = new Date(year, month, day, hours, minutes, seconds);
+        return isNaN(d.getTime()) ? new Date(0) : d;
+      }
+    }
+
+    const parsedDate = new Date(str);
     return isNaN(parsedDate.getTime()) ? new Date(0) : parsedDate;
   };
 
@@ -183,7 +242,7 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
   const matchesSelectedDateCondition = (targetDate) => {
     if (!targetDate || isNaN(targetDate.getTime()) || targetDate.getTime() === 0) return false;
     const now = new Date();
-    const targetDateStr = targetDate.toISOString().split('T')[0];
+    const targetDateStr = toLocalDateStr(targetDate);
 
     if (startDate || endDate) {
       if (startDate && targetDateStr < startDate) return false;
@@ -194,9 +253,9 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     if (reportType === 'all') return true;
     if (reportType === 'daily') return targetDateStr === todayStr;
     if (reportType === 'weekly') {
-      const diffTime = Math.abs(now - targetDate);
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      return diffDays <= 7;
+      const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      return targetDate >= startOfWeek && targetDate <= endOfToday;
     }
     if (reportType === 'monthly') {
       return targetDate.getMonth() === now.getMonth() && targetDate.getFullYear() === now.getFullYear();
@@ -219,6 +278,42 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     const matchTech = String(job.Technician || job.technician || '').toLowerCase().includes(term);
     const matchPipe = String(job.PipeType || job.pipeType || '').toLowerCase().includes(term);
     return matchNo || matchSmart || matchName || matchPhone || matchLocation || matchTech || matchPipe;
+  };
+
+  // 📥 กรอง "รายการรับแจ้งทั้งหมด (ตามเงื่อนไข)" โดยอิงฟิลด์ Timestamp อย่างเดียว
+  const getReceivedJobsByTimestamp = () => {
+    if (!jobs) return [];
+
+    let jobsArray = [];
+    if (Array.isArray(jobs)) {
+      jobsArray = jobs;
+    } else if (typeof jobs === 'object' && jobs !== null) {
+      jobsArray = Object.entries(jobs).map(([key, value]) => ({
+        sheetRowKey: key,
+        ...value
+      }));
+    }
+
+    const uniqueMap = new Map();
+    jobsArray.forEach((job) => {
+      const uniqueKey = job.JobID || job.receivedNo || job.id || JSON.stringify(job);
+      if (!uniqueMap.has(uniqueKey)) {
+        uniqueMap.set(uniqueKey, job);
+      }
+    });
+    const uniqueJobs = Array.from(uniqueMap.values());
+
+    const hasDateFilter = Boolean(startDate || endDate || reportType !== 'all');
+
+    return uniqueJobs.filter((job) => {
+      if (!matchesSearchTerm(job)) return false;
+      if (!hasDateFilter) return true;
+
+      const rawTimestamp = job.Timestamp;
+      if (!rawTimestamp || rawTimestamp === '-') return false;
+      const timestampDate = parseJobDate(rawTimestamp);
+      return matchesSelectedDateCondition(timestampDate);
+    });
   };
 
   // 📊 คำนวณข้อมูลกราฟแท่งเปรียบเทียบ: "รับแจ้ง" vs "ดำเนินการซ่อม (แยกสีตามทีมซ่อมในแท่งเดียวกัน)"
@@ -247,14 +342,8 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     });
     const uniqueJobs = Array.from(uniqueMap.values());
 
-    // 1. ยอด "รับแจ้ง" ตามเงื่อนไขช่วงเวลา/วันที่ที่เลือก (อิงจากวันที่รับแจ้ง Timestamp)
-    const receivedJobs = uniqueJobs.filter(job => {
-      if (!matchesSearchTerm(job)) return false;
-      const rawReceivedAt = job.Timestamp || job.receivedAt || job.createdAt;
-      if (!startDate && !endDate && reportType === 'all') return true;
-      const receivedDate = parseJobDate(rawReceivedAt);
-      return matchesSelectedDateCondition(receivedDate);
-    });
+    // 1. ยอด "รับแจ้ง" ตามเงื่อนไขช่วงเวลา/วันที่ที่เลือก (อิงจากฟิลด์ Timestamp อย่างเดียว)
+    const receivedJobs = getReceivedJobsByTimestamp();
 
     // 2. ยอด "ดำเนินการซ่อม" ตามเงื่อนไขช่วงเวลา/วันที่ที่เลือก (อิงจากงานที่ซ่อมเสร็จ COMPLETED ตาม ClosedAt)
     const repairedJobs = uniqueJobs.filter(job => {
@@ -344,7 +433,7 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
         if (!isCompletedOrClosed || !rawClosedAt || rawClosedAt === '-') return false;
 
         const closedDate = parseJobDate(rawClosedAt);
-        const closedDateStr = closedDate.toISOString().split('T')[0];
+        const closedDateStr = toLocalDateStr(closedDate);
 
         if (startDate || endDate) {
           if (startDate && closedDateStr < startDate) return false;
@@ -353,9 +442,9 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
           if (reportType === 'daily') {
             if (closedDateStr !== todayStr) return false;
           } else if (reportType === 'weekly') {
-            const diffTime = Math.abs(now - closedDate);
-            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-            if (diffDays > 7) return false;
+            const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+            const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+            if (closedDate < startOfWeek || closedDate > endOfToday) return false;
           } else if (reportType === 'monthly') {
             if (closedDate.getMonth() !== now.getMonth() || closedDate.getFullYear() !== now.getFullYear()) return false;
           } else if (reportType === 'yearly') {
@@ -365,21 +454,7 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
       }
 
       // 2. 🛡️ กรองตามคำค้นหาในช่อง Search แบบปลอดภัย ป้องกัน Error
-      if (tableSearchTerm.trim()) {
-        const term = tableSearchTerm.trim().toLowerCase();
-        
-        const matchNo = String(job.JobID || job.receivedNo || job.id || '').toLowerCase().includes(term);
-        const matchSmart = String(job.smart1662No || '').toLowerCase().includes(term);
-        const matchName = String(job.ReporterName || job.reporterName || '').toLowerCase().includes(term);
-        const matchPhone = String(job.Phone || job.phone || '').toLowerCase().includes(term);
-        const matchLocation = String(job.Location || job.location || '').toLowerCase().includes(term);
-        const matchTech = String(job.Technician || job.technician || '').toLowerCase().includes(term);
-        const matchPipe = String(job.PipeType || job.pipeType || '').toLowerCase().includes(term);
-
-        if (!matchNo && !matchSmart && !matchName && !matchPhone && !matchLocation && !matchTech && !matchPipe) {
-          return false;
-        }
-      }
+      if (!matchesSearchTerm(job)) return false;
 
       return true;
     });
@@ -395,6 +470,7 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
     return Array.from(uniqueMap.values()).sort((a, b) => parseJobDate(b.ClosedAt || b.Timestamp) - parseJobDate(a.ClosedAt || a.Timestamp));
   };
 
+  const receivedConditionCount = getReceivedJobsByTimestamp().length;
   const filteredJobs = getFilteredJobs();
   const completedCount = filteredJobs.filter(j => j.Status === 'COMPLETED' || j.status === 'COMPLETED').length;
   
@@ -841,7 +917,7 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-gradient-to-br from-blue-600 to-blue-700 text-white p-6 rounded-3xl shadow-md space-y-2">
           <p className="text-xs text-blue-100 font-medium">รายการรับแจ้งทั้งหมด (ตามเงื่อนไข)</p>
-          <h3 className="text-3xl font-bold">{filteredJobs.length} <span className="text-sm font-normal">เคส</span></h3>
+          <h3 className="text-3xl font-bold">{receivedConditionCount} <span className="text-sm font-normal">เคส</span></h3>
         </div>
         <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-6 rounded-3xl shadow-md space-y-2">
           <p className="text-xs text-emerald-100 font-medium">ดำเนินการเสร็จสิ้น (ปิดงาน)</p>
