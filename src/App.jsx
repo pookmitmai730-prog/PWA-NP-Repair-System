@@ -459,8 +459,7 @@ export default function App() {
   const reportMenuItems = [
     { id: 'reports', label: '1. รายงานภาพรวมซ่อมท่อ', icon: BarChart3, desc: 'สรุปสถิติและภาพรวมงานซ่อม' },
     { id: 'report_repair_cost', label: '2. รายงานการเบิกซ่อมท่อ', icon: FileText, desc: 'ตรวจสอบค่าใช้จ่ายและงบประมาณ' },
-    { id: 'report_dma_repair', label: '3. รายงานจุดซ่อมท่อในแต่ละ DMA', icon: MapPin, desc: 'วิเคราะห์จุดแตกรั่วแยกตามพื้นที่' },
-    { id: 'report_hydrant_flush', label: '4. รายงานปริมาณน้ำระบายตะกอน', icon: Droplets, desc: 'บันทึกและติดตามการระบายตะกอน' }
+    { id: 'report_dma_repair', label: '3. รายงานจุดซ่อมท่อในแต่ละ DMA', icon: MapPin, desc: 'วิเคราะห์จุดแตกรั่วแยกตามพื้นที่' }
   ];
 
   const isFlushActive = flushMenuItems.some(item => item.id === currentView);
