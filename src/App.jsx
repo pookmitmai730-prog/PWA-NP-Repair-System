@@ -9,6 +9,7 @@ import ReportsView from './components/ReportsView';
 import RepairCostReportView from './components/RepairCostReportView';
 import DMARepairReportView from './components/DMARepairReportView';
 import HydrantFlushReport from './components/HydrantFlushReport';
+import HydrantFlushForm from './components/HydrantFlushForm';
 import RolePortal from './components/RolePortal';
 import AdminManagementModal from './components/AdminManagementModal';
 import RepairCostForm from './components/RepairCostForm';
@@ -845,28 +846,9 @@ export default function App() {
         </main>
       )}
 
-      {/* 🆕 หน้าลงข้อมูลระบายตะกอน (สามารถนำ Component ฟอร์มลงข้อมูลมาใส่แทนได้เลย) */}
+      {/* ✅ หน้าลงข้อมูลระบายตะกอน (เชื่อมต่อ HydrantFlushForm.jsx) */}
       {currentView === 'flush_entry' && (
-        <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
-            <div>
-              <h1 className="font-bold text-lg text-slate-800">ลงข้อมูลระบายตะกอน</h1>
-              <p className="text-xs text-slate-500">บันทึกข้อมูลจุดระบายตะกอนและอัปโหลดรูปภาพก่อน-ระหว่าง-หลัง</p>
-            </div>
-            <button
-              onClick={() => navigateTo('dashboard')}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer self-start sm:self-auto"
-            >
-              ← กลับหน้าศูนย์ควบคุม
-            </button>
-          </div>
-
-          <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 text-center space-y-3">
-            <Droplets className="w-12 h-12 text-cyan-500 mx-auto" />
-            <h2 className="font-semibold text-slate-700">พร้อมเชื่อมต่อฟอร์มลงข้อมูลระบายตะกอน</h2>
-            <p className="text-xs text-slate-500">นำ Component ฟอร์มลงข้อมูลระบายตะกอนของคุณมาวางแทนที่ส่วนนี้ได้เลยครับ</p>
-          </div>
-        </main>
+        <HydrantFlushForm onClose={() => navigateTo('dashboard')} />
       )}
 
       {currentView === 'reports' && (
