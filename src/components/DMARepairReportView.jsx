@@ -1138,7 +1138,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       setVisibleFloatingZones((prev) => {
         const next = {};
         zones.forEach((z) => {
-          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : true;
+          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : false;
         });
         return next;
       });
@@ -1229,12 +1229,12 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     setEndDate('');
   };
 
-  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] !== false;
+  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] === true;
 
   const toggleZoneFloating = (zoneId) => {
     setVisibleFloatingZones((prev) => ({
       ...prev,
-      [zoneId]: !(prev[zoneId] !== false)
+      [zoneId]: !(prev[zoneId] === true)
     }));
   };
 
@@ -1550,6 +1550,11 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     };
   }, []);
 
+  const selectedRowKeysRef = useRef(selectedRowKeys);
+  const batchSelectedTeamRef = useRef(batchSelectedTeam);
+  selectedRowKeysRef.current = selectedRowKeys;
+  batchSelectedTeamRef.current = batchSelectedTeam;
+
   useEffect(() => {
     if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
       renderPendingJobsInNewWindow(
@@ -1559,8 +1564,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         selectedWaysReport,
         waysReportChoices,
         teamNamesFromTable,
-        selectedRowKeys,
-        batchSelectedTeam
+        selectedRowKeysRef.current,
+        batchSelectedTeamRef.current
       );
     }
   }, [
@@ -1568,8 +1573,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     displayedPendingJobsInDma,
     waysReportChoices,
     teamNamesFromTable,
-    selectedRowKeys,
-    batchSelectedTeam,
     customTeamAssignments,
     actionDmaUpdatedKeys,
     selectedDmaZone,
@@ -2091,6 +2094,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 const isRealtimeConnected = esp32PressuresByZone[zone.id] !== undefined && esp32PressuresByZone[zone.id] !== null;
                 const showFloating = isZoneFloatingVisible(zone.id);
                 const isSelectedZone = selectedDmaZone?.id === zone.id;
+
+                if (!showFloating) return null;
 
                 return (
                   <Polygon
