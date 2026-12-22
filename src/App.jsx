@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navbar from './components/Navbar';
 import StatsOverview from './components/StatsOverview';
 import TrackingSearch from './components/TrackingSearch';
@@ -12,7 +12,24 @@ import HydrantFlushReport from './components/HydrantFlushReport';
 import RolePortal from './components/RolePortal';
 import AdminManagementModal from './components/AdminManagementModal';
 import RepairCostForm from './components/RepairCostForm';
-import { LayoutDashboard, Smartphone, BarChart3, LogOut, Shield, UserCheck, RefreshCw, Calculator, ChevronDown } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Smartphone,
+  BarChart3,
+  LogOut,
+  Shield,
+  UserCheck,
+  RefreshCw,
+  Calculator,
+  ChevronDown,
+  Menu,
+  X,
+  FileText,
+  MapPin,
+  Droplets,
+  Wrench,
+  PlusCircle
+} from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
@@ -85,6 +102,10 @@ export default function App() {
 
   const [currentView, setCurrentView] = useState('dashboard');
   const [isReportsMenuOpen, setIsReportsMenuOpen] = useState(false);
+  const [isFlushMenuOpen, setIsFlushMenuOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMobileReportsOpen, setIsMobileReportsOpen] = useState(true);
+  const [isMobileFlushOpen, setIsMobileFlushOpen] = useState(true);
 
   const [jobs, setJobs] = useState([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
@@ -93,6 +114,9 @@ export default function App() {
 
   const [adminUsers, setAdminUsers] = useState([]);
   const [workerAccounts, setWorkerAccounts] = useState([]);
+
+  const reportsDropdownRef = useRef(null);
+  const flushDropdownRef = useRef(null);
 
   const fetchJobsFromSheet = async () => {
     setLoadingJobs(true);
@@ -140,6 +164,27 @@ export default function App() {
       }
     }
   }, [userRole, activeAdminName, adminUsers]);
+
+  // ปิด Dropdown เมื่อคลิกด้านนอก
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (reportsDropdownRef.current && !reportsDropdownRef.current.contains(event.target)) {
+        setIsReportsMenuOpen(false);
+      }
+      if (flushDropdownRef.current && !flushDropdownRef.current.contains(event.target)) {
+        setIsFlushMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const navigateTo = (view) => {
+    setCurrentView(view);
+    setIsReportsMenuOpen(false);
+    setIsFlushMenuOpen(false);
+    setIsMobileMenuOpen(false);
+  };
 
   const handleAddAdmin = async (newAdmin) => {
     try {
@@ -279,6 +324,9 @@ export default function App() {
     localStorage.removeItem('pwa_admin_name');
     localStorage.removeItem('pwa_worker_team');
     setCurrentView('dashboard');
+    setIsMobileMenuOpen(false);
+    setIsReportsMenuOpen(false);
+    setIsFlushMenuOpen(false);
   };
 
   const stats = {
@@ -400,111 +448,363 @@ export default function App() {
     );
   }
 
-  // ✅ เพิ่ม 'report_hydrant_flush' ให้ปุ่มรายงานแสดงสถานะ Active
-  const isReportActive = [
-    'reports',
-    'report_repair_cost',
-    'report_dma_repair',
-    'report_hydrant_flush'
-  ].includes(currentView);
+  // ✅ รายการเมนูจัดการระบายตะกอน
+  const flushMenuItems = [
+    { id: 'flush_entry', label: 'ลงข้อมูลระบายตะกอน', icon: PlusCircle, desc: 'บันทึกข้อมูลและรูปภาพการระบายตะกอน' },
+    { id: 'report_hydrant_flush', label: 'รายงานการระบายตะกอน', icon: Droplets, desc: 'สรุปและตรวจสอบปริมาณน้ำระบายตะกอน' }
+  ];
+
+  // ✅ รายการเมนูรายงาน
+  const reportMenuItems = [
+    { id: 'reports', label: '1. รายงานภาพรวมซ่อมท่อ', icon: BarChart3, desc: 'สรุปสถิติและภาพรวมงานซ่อม' },
+    { id: 'report_repair_cost', label: '2. รายงานการเบิกซ่อมท่อ', icon: FileText, desc: 'ตรวจสอบค่าใช้จ่ายและงบประมาณ' },
+    { id: 'report_dma_repair', label: '3. รายงานจุดซ่อมท่อในแต่ละ DMA', icon: MapPin, desc: 'วิเคราะห์จุดแตกรั่วแยกตามพื้นที่' },
+    { id: 'report_hydrant_flush', label: '4. รายงานปริมาณน้ำระบายตะกอน', icon: Droplets, desc: 'บันทึกและติดตามการระบายตะกอน' }
+  ];
+
+  const isFlushActive = flushMenuItems.some(item => item.id === currentView);
+  const isReportActive = reportMenuItems.some(item => item.id === currentView);
   const isFieldActive = currentView === 'field';
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
-      <div className="bg-slate-900 text-white py-2 px-4 text-xs flex flex-wrap justify-between items-center border-b border-slate-800 sticky top-0 z-40">
-        <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-          <span className="bg-indigo-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
-            <Shield className="w-3 h-3" /> ADMIN
-          </span>
-          <span className="font-bold text-slate-200">
-            ยินดีต้อนรับ{activeAdminName ? ` ${activeAdminName}` : ''} (สิทธิ์ผู้ดูแลระบบ)
-          </span>
-        </div>
-
-        <div className="flex items-center space-x-2 flex-wrap gap-y-1 relative">
-          <button onClick={fetchJobsFromSheet} className="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1">
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingJobs ? 'animate-spin' : ''}`} /> <span>รีเฟรช</span>
-          </button>
-
-          <button onClick={() => { setCurrentView('dashboard'); setIsReportsMenuOpen(false); }} className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${currentView === 'dashboard' ? 'bg-blue-600 font-bold text-white' : 'text-slate-400 hover:text-white'}`}>
-            <LayoutDashboard className="w-3.5 h-3.5" /> <span>ศูนย์ควบคุม</span>
-          </button>
-
-          <button
-            onClick={() => { setCurrentView('repair_cost'); setIsReportsMenuOpen(false); }}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${currentView === 'repair_cost' ? 'bg-emerald-600 font-bold text-white' : 'bg-emerald-600/80 hover:bg-emerald-600 text-white'}`}
-            title="เปิดฟอร์มจ้างซ่อมแบบเต็มหน้าจอ"
-          >
-            <Calculator className="w-3.5 h-3.5" /> <span>ฟอร์มจ้างซ่อม</span>
-          </button>
-
-          {/* ปุ่มเมนูรายงาน: รูปแบบปุ่มเต็มเหมือน ศูนย์ควบคุม / ฟอร์มจ้างซ่อม โทนสีฟ้าและเปลี่ยนสีเมื่อกด */}
-          <div className="relative">
-            <button
-              onClick={() => setIsReportsMenuOpen(!isReportsMenuOpen)}
-              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                isReportActive
-                  ? 'bg-sky-600 hover:bg-sky-500 font-bold text-white shadow-sm'
-                  : 'bg-sky-600/80 hover:bg-sky-600 text-white'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>รายงาน</span>
-              <ChevronDown className={`w-3 h-3 transition-transform ${isReportsMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {isReportsMenuOpen && (
-              <div className="absolute right-0 mt-2 w-64 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden z-50 py-1">
-                <button
-                  onClick={() => { setCurrentView('reports'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'reports' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
-                >
-                  <span>1. รายงานภาพรวมซ่อมท่อ</span>
-                </button>
-                <button
-                  onClick={() => { setCurrentView('report_repair_cost'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_repair_cost' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
-                >
-                  <span>2. รายงานการเบิกซ่อมท่อ</span>
-                </button>
-                <button
-                  onClick={() => { setCurrentView('report_dma_repair'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_dma_repair' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
-                >
-                  <span>3. รายงานจุดซ่อมท่อในแต่ละ DMA</span>
-                </button>
-                <button
-                  onClick={() => { setCurrentView('report_hydrant_flush'); setIsReportsMenuOpen(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-xs transition flex items-center gap-2 cursor-pointer ${currentView === 'report_hydrant_flush' ? 'bg-sky-600 text-white font-bold' : 'text-slate-300 hover:bg-sky-600/20 hover:text-sky-300'}`}
-                >
-                  <span>4. รายงานปริมาณน้ำระบายตะกอน</span>
-                </button>
+      {/* ✨ Modern Responsive Navigation Bar (รองรับ มือถือ / iPad / คอมพิวเตอร์) */}
+      <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800/80 shadow-lg shadow-slate-900/10">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-6">
+          <div className="flex items-center justify-between h-16 gap-3">
+            
+            {/* ฝั่งซ้าย: แบรนด์ + สถานะ Admin */}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20 shrink-0">
+                <Shield className="w-5 h-5" />
               </div>
-            )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-[10px] font-bold px-2 py-0.5 rounded-full tracking-wider shrink-0">
+                    ADMIN
+                  </span>
+                  <span className="text-xs text-slate-400 hidden sm:inline truncate">
+                    ผู้ดูแลระบบ
+                  </span>
+                </div>
+                <p className="text-sm font-semibold text-white truncate">
+                  {activeAdminName ? activeAdminName : 'ยินดีต้อนรับ'}
+                </p>
+              </div>
+            </div>
+
+            {/* ตรงกลาง: เมนูหลักสำหรับจอใหญ่ (Desktop / Laptop: lg ขึ้นไป) */}
+            <nav className="hidden lg:flex items-center gap-1.5 bg-slate-800/70 p-1.5 rounded-2xl border border-slate-700/60">
+              <button
+                onClick={() => navigateTo('dashboard')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                  currentView === 'dashboard'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+              >
+                <LayoutDashboard className="w-4 h-4" />
+                <span>ศูนย์ควบคุม</span>
+              </button>
+
+              <button
+                onClick={() => navigateTo('repair_cost')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                  currentView === 'repair_cost'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+                title="เปิดฟอร์มจ้างซ่อมแบบเต็มหน้าจอ"
+              >
+                <Calculator className="w-4 h-4" />
+                <span>ประมาณการซ่อมท่อ</span>
+              </button>
+
+              {/* 🆕 Dropdown จัดการระบายตะกอน */}
+              <div className="relative" ref={flushDropdownRef}>
+                <button
+                  onClick={() => {
+                    setIsFlushMenuOpen(!isFlushMenuOpen);
+                    setIsReportsMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                    isFlushActive
+                      ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                  }`}
+                >
+                  <Droplets className="w-4 h-4" />
+                  <span>จัดการระบายตะกอน</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isFlushMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isFlushMenuOpen && (
+                  <div className="absolute left-0 mt-2.5 w-72 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
+                    {flushMenuItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = currentView === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => navigateTo(item.id)}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-3 cursor-pointer ${
+                            isActive
+                              ? 'bg-cyan-600 text-white shadow-sm'
+                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          }`}
+                        >
+                          <div className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-cyan-400'}`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-semibold leading-snug">{item.label}</div>
+                            <div className={`text-[11px] mt-0.5 ${isActive ? 'text-cyan-100' : 'text-slate-400'}`}>{item.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Dropdown รายงาน */}
+              <div className="relative" ref={reportsDropdownRef}>
+                <button
+                  onClick={() => {
+                    setIsReportsMenuOpen(!isReportsMenuOpen);
+                    setIsFlushMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                    isReportActive
+                      ? 'bg-sky-600 text-white shadow-md shadow-sky-600/30 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>รายงาน</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isReportsMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isReportsMenuOpen && (
+                  <div className="absolute left-0 mt-2.5 w-72 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
+                    {reportMenuItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = currentView === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => navigateTo(item.id)}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-3 cursor-pointer ${
+                            isActive
+                              ? 'bg-sky-600 text-white shadow-sm'
+                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          }`}
+                        >
+                          <div className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-sky-400'}`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-semibold leading-snug">{item.label}</div>
+                            <div className={`text-[11px] mt-0.5 ${isActive ? 'text-sky-100' : 'text-slate-400'}`}>{item.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <button
+                onClick={() => navigateTo('field')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                  isFieldActive
+                    ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>จำลองหน้าช่าง</span>
+              </button>
+            </nav>
+
+            {/* ฝั่งขวา: ปุ่มจัดการ (รีเฟรช / ตั้งค่า / ออกจากระบบ / Hamburger) */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={fetchJobsFromSheet}
+                title="รีเฟรชข้อมูล"
+                className="flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-slate-200 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingJobs ? 'animate-spin text-blue-400' : ''}`} />
+                <span className="hidden xl:inline">รีเฟรช</span>
+              </button>
+
+              <button
+                onClick={() => setIsAdminManageOpen(true)}
+                className="hidden sm:flex items-center gap-1.5 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-300 hover:text-indigo-200 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span className="hidden md:inline">ตั้งค่าแอดมิน/ช่าง</span>
+              </button>
+
+              <button
+                onClick={handleLogout}
+                title="ออกจากระบบ"
+                className="hidden sm:flex items-center justify-center bg-rose-500/15 hover:bg-rose-600 border border-rose-500/30 hover:border-rose-600 text-rose-300 hover:text-white p-2 rounded-xl transition cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+
+              {/* ปุ่มเมนู Hamburger สำหรับ มือถือ & iPad (< lg) */}
+              <button
+                onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+                aria-label="เปิดเมนู"
+                className="lg:hidden flex items-center justify-center bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white p-2 rounded-xl transition cursor-pointer"
+              >
+                {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
-
-          {/* ปุ่มจำลองหน้าช่าง: รูปแบบปุ่มเต็มเหมือน ศูนย์ควบคุม / ฟอร์มจ้างซ่อม โทนสีส้มและเปลี่ยนสีเมื่อกด */}
-          <button
-            onClick={() => { setCurrentView('field'); setIsReportsMenuOpen(false); }}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg transition cursor-pointer ${
-              isFieldActive
-                ? 'bg-orange-600 hover:bg-orange-500 font-bold text-white shadow-sm'
-                : 'bg-orange-600/80 hover:bg-orange-600 text-white'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5" /> <span>จำลองหน้าช่าง</span>
-          </button>
-
-          <button onClick={() => setIsAdminManageOpen(true)} className="bg-indigo-950 border border-indigo-700 hover:bg-indigo-900 text-indigo-300 font-bold px-3 py-1.5 rounded-lg cursor-pointer flex items-center gap-1">
-            <UserCheck className="w-3.5 h-3.5" /> ตั้งค่าแอดมิน/ช่าง
-          </button>
-
-          <button onClick={handleLogout} className="bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white px-2.5 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1">
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
         </div>
-      </div>
 
+        {/* 📱 เมนูเลื่อนลงสำหรับ มือถือ & iPad (Tablet/Mobile Drawer) */}
+        {isMobileMenuOpen && (
+          <div className="lg:hidden border-t border-slate-800 bg-slate-900/98 backdrop-blur-xl px-4 py-4 space-y-3 shadow-2xl max-h-[calc(100vh-4rem)] overflow-y-auto">
+            {/* เมนูหลักแบบ Grid 2 คอลัมน์บน iPad / 1 คอลัมน์บนมือถือ */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                onClick={() => navigateTo('dashboard')}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  currentView === 'dashboard'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25 font-semibold'
+                    : 'bg-slate-800/70 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <LayoutDashboard className="w-5 h-5 shrink-0" />
+                <span>ศูนย์ควบคุม</span>
+              </button>
+
+              <button
+                onClick={() => navigateTo('repair_cost')}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  currentView === 'repair_cost'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25 font-semibold'
+                    : 'bg-slate-800/70 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <Calculator className="w-5 h-5 shrink-0" />
+                <span>ประมาณการซ่อมท่อ</span>
+              </button>
+
+              <button
+                onClick={() => navigateTo('field')}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer sm:col-span-2 ${
+                  isFieldActive
+                    ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25 font-semibold'
+                    : 'bg-slate-800/70 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <Smartphone className="w-5 h-5 shrink-0" />
+                <span>จำลองหน้าช่าง</span>
+              </button>
+            </div>
+
+            {/* 🆕 กลุ่มเมนูจัดการระบายตะกอน */}
+            <div className="bg-slate-800/50 border border-slate-700/60 rounded-2xl overflow-hidden">
+              <button
+                onClick={() => setIsMobileFlushOpen(!isMobileFlushOpen)}
+                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-cyan-300 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Droplets className="w-5 h-5" />
+                  <span>จัดการระบายตะกอน</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 transition-transform ${isMobileFlushOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isMobileFlushOpen && (
+                <div className="px-2 pb-2 space-y-1">
+                  {flushMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = currentView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigateTo(item.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-xs transition cursor-pointer ${
+                          isActive
+                            ? 'bg-cyan-600 text-white font-semibold shadow-sm'
+                            : 'text-slate-300 hover:bg-slate-700/70 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* กลุ่มเมนูรายงาน */}
+            <div className="bg-slate-800/50 border border-slate-700/60 rounded-2xl overflow-hidden">
+              <button
+                onClick={() => setIsMobileReportsOpen(!isMobileReportsOpen)}
+                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-sky-300 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <BarChart3 className="w-5 h-5" />
+                  <span>รายงานทั้งหมด</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 transition-transform ${isMobileReportsOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isMobileReportsOpen && (
+                <div className="px-2 pb-2 space-y-1">
+                  {reportMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = currentView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigateTo(item.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-xs transition cursor-pointer ${
+                          isActive
+                            ? 'bg-sky-600 text-white font-semibold shadow-sm'
+                            : 'text-slate-300 hover:bg-slate-700/70 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* ปุ่มตั้งค่าและออกจากระบบ (แสดงใน Drawer สำหรับมือถือ/iPad) */}
+            <div className="pt-2 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                onClick={() => { setIsAdminManageOpen(true); setIsMobileMenuOpen(false); }}
+                className="flex items-center justify-center gap-2 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>ตั้งค่าแอดมิน/ช่าง</span>
+              </button>
+
+              <button
+                onClick={handleLogout}
+                className="flex items-center justify-center gap-2 bg-rose-600/20 hover:bg-rose-600 border border-rose-500/30 text-rose-300 hover:text-white px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>ออกจากระบบ</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* ส่วนแสดงผลเนื้อหาหลัก */}
       {currentView === 'dashboard' && (
         <>
           <Navbar onOpenModal={() => setIsModalOpen(true)} />
@@ -522,14 +822,14 @@ export default function App() {
 
       {currentView === 'repair_cost' && (
         <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-          <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
             <div>
               <h1 className="font-bold text-lg text-slate-800">ระบบฟอร์มควบคุมและประมาณการค่าซ่อมท่อ</h1>
               <p className="text-xs text-slate-500">การประปาส่วนภูมิภาคสาขานครพนม (แสดงผลแบบเต็มหน้าจอ)</p>
             </div>
             <button
-              onClick={() => setCurrentView('dashboard')}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+              onClick={() => navigateTo('dashboard')}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer self-start sm:self-auto"
             >
               ← กลับหน้าศูนย์ควบคุม
             </button>
@@ -539,9 +839,33 @@ export default function App() {
             jobs={jobs}
             onSubmitCost={async (costPayload) => {
               alert(`บันทึกข้อมูลจ้างเหมาซ่อมท่อสำเร็จ!\nยอดรวมสุทธิ: ฿${costPayload.grandTotal.toLocaleString()} บาท`);
-              setCurrentView('dashboard');
+              navigateTo('dashboard');
             }}
           />
+        </main>
+      )}
+
+      {/* 🆕 หน้าลงข้อมูลระบายตะกอน (สามารถนำ Component ฟอร์มลงข้อมูลมาใส่แทนได้เลย) */}
+      {currentView === 'flush_entry' && (
+        <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+            <div>
+              <h1 className="font-bold text-lg text-slate-800">ลงข้อมูลระบายตะกอน</h1>
+              <p className="text-xs text-slate-500">บันทึกข้อมูลจุดระบายตะกอนและอัปโหลดรูปภาพก่อน-ระหว่าง-หลัง</p>
+            </div>
+            <button
+              onClick={() => navigateTo('dashboard')}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer self-start sm:self-auto"
+            >
+              ← กลับหน้าศูนย์ควบคุม
+            </button>
+          </div>
+
+          <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 text-center space-y-3">
+            <Droplets className="w-12 h-12 text-cyan-500 mx-auto" />
+            <h2 className="font-semibold text-slate-700">พร้อมเชื่อมต่อฟอร์มลงข้อมูลระบายตะกอน</h2>
+            <p className="text-xs text-slate-500">นำ Component ฟอร์มลงข้อมูลระบายตะกอนของคุณมาวางแทนที่ส่วนนี้ได้เลยครับ</p>
+          </div>
         </main>
       )}
 
@@ -555,7 +879,7 @@ export default function App() {
       {currentView === 'report_repair_cost' && <RepairCostReportView jobs={jobs} />}
       {currentView === 'report_dma_repair' && <DMARepairReportView jobs={jobs} />}
       {currentView === 'report_hydrant_flush' && (
-        <HydrantFlushReport onClose={() => setCurrentView('dashboard')} />
+        <HydrantFlushReport onClose={() => navigateTo('dashboard')} />
       )}
 
       {currentView === 'field' && (
