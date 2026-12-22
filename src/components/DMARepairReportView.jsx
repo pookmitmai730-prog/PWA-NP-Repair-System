@@ -4,7 +4,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import initSqlJs from 'sql.js';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
-import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save, Flame, GitBranch, Sliders, Camera, Trash2 } from 'lucide-react';
+import { MapPin, Layers, CheckCircle2, RefreshCw, CalendarDays, Droplets, X, Gauge, Eye, EyeOff, Search, Wrench, Users, FileCheck2, Save, Flame, GitBranch, Sliders } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
@@ -12,10 +12,6 @@ const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLh
 // 📊 ข้อมูลชีต Teams ใน Google Sheets (PWA_Repair_Database_V2)
 const TEAMS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
 const TEAMS_SHEET_GID = "92380056";
-
-// 📊 ข้อมูลชีต HydrantFlushLogs ใน Google Sheets (PWA_Repair_Database_V2)
-const FLUSH_LOGS_SHEET_ID = "1HRtEV0cZbGlbn1KZ7B34sQk8l1jBQT-7CE2hRNloOo";
-const FLUSH_LOGS_SHEET_GID = "1539224571";
 
 // 🗺️ พาธไฟล์ขอบเขตพื้นที่ DMA, จุดดับเพลิง, เส้นแนวท่อ และประตูน้ำ (.gpkg) ในโฟลเดอร์ public/
 const DMA_GPKG_URL = "/B5522027_DMA_BOUNDARY.gpkg";
@@ -95,166 +91,6 @@ const toBangkokDateStr = (dateObj) => {
   const d = parts.find(p => p.type === 'day')?.value || '';
   return `${y}-${m}-${d}`;
 };
-
-const toBangkokDateTimeLocalStr = (dateObj) => {
-  if (!dateObj || isNaN(dateObj.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Bangkok',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).formatToParts(dateObj);
-  const y = parts.find(p => p.type === 'year')?.value || '';
-  const m = parts.find(p => p.type === 'month')?.value || '';
-  const d = parts.find(p => p.type === 'day')?.value || '';
-  const h = parts.find(p => p.type === 'hour')?.value || '00';
-  const min = parts.find(p => p.type === 'minute')?.value || '00';
-  return `${y}-${m}-${d}T${h}:${min}`;
-};
-
-// แปลงวันที่จากชีต HydrantFlushLogs (รองรับ Date string, พ.ศ. ภาษาไทย และ ISO) ให้เป็นรูปแบบ datetime-local
-const parseSheetDateTimeToLocalInput = (rawVal) => {
-  if (!rawVal) return '';
-  const str = String(rawVal).trim();
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(str)) {
-    return str.slice(0, 16);
-  }
-  const thaiMonths = {
-    'มกราคม': '01', 'กุมภาพันธ์': '02', 'มีนาคม': '03', 'เมษายน': '04',
-    'พฤษภาคม': '05', 'มิถุนายน': '06', 'กรกฎาคม': '07', 'สิงหาคม': '08',
-    'กันยายน': '09', 'ตุลาคม': '10', 'พฤศจิกายน': '11', 'ธันวาคม': '12'
-  };
-  const thaiMatch = str.match(/(\d{1,2})\s+([^\s]+)\s+(\d{4})(?:.*?(\d{1,2})[:.](\d{2}))?/);
-  if (thaiMatch && thaiMonths[thaiMatch[2]]) {
-    const day = thaiMatch[1].padStart(2, '0');
-    const month = thaiMonths[thaiMatch[2]];
-    let year = parseInt(thaiMatch[3], 10);
-    if (year > 2400) year -= 543;
-    const hh = (thaiMatch[4] || '00').padStart(2, '0');
-    const mm = (thaiMatch[5] || '00').padStart(2, '0');
-    return `${year}-${month}-${day}T${hh}:${mm}`;
-  }
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    return toBangkokDateTimeLocalStr(d);
-  }
-  return '';
-};
-
-// แปลงลิงก์ Google Drive ให้แสดงผลในแท็ก <img> ได้ง่ายขึ้น
-const convertDriveUrlToDisplayable = (rawUrl) => {
-  const url = String(rawUrl || '').trim();
-  if (!url || url === '-') return '';
-  if (url.startsWith('data:image/') || url.startsWith('blob:') || url.startsWith('/')) {
-    return url;
-  }
-  const fileMatch = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (fileMatch?.[1]) {
-    return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w1000`;
-  }
-  const idMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (idMatch?.[1] && url.includes('drive.google.com')) {
-    return `https://drive.google.com/thumbnail?id=${idMatch[1]}&sz=w1000`;
-  }
-  return url;
-};
-
-const normalizePhotoObj = (val) => {
-  if (!val) return null;
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed || trimmed === '-') return null;
-    const displayUrl = convertDriveUrlToDisplayable(trimmed);
-    return {
-      name: 'รูปภาพในฐานข้อมูล',
-      dataUrl: displayUrl,
-      originalUrl: trimmed,
-      isExisting: true
-    };
-  }
-  if (typeof val === 'object') {
-    const rawSrc =
-      val.dataUrl ||
-      val.url ||
-      val.photoUrl ||
-      val.driveUrl ||
-      val.thumbnailLink ||
-      val.link ||
-      val.src ||
-      val.originalUrl ||
-      '';
-    const trimmed = String(rawSrc).trim();
-    if (!trimmed || trimmed === '-') return null;
-    const displayUrl = convertDriveUrlToDisplayable(trimmed);
-    return {
-      ...val,
-      name: val.name || 'รูปภาพในฐานข้อมูล',
-      dataUrl: displayUrl,
-      originalUrl: val.originalUrl || trimmed,
-      isExisting: val.isExisting !== false
-    };
-  }
-  return null;
-};
-
-const findHydrantFlushLog = (logsMap, hydrant) => {
-  if (!logsMap || !hydrant) return null;
-  const candidates = [
-    hydrant.id,
-    hydrant.hydrantId,
-    hydrant.hydrantCode,
-    String(hydrant.hydrantCode || '').trim().toUpperCase(),
-    String(hydrant.title || '').trim().toUpperCase()
-  ].filter(Boolean);
-
-  for (const key of candidates) {
-    if (logsMap[key]) return logsMap[key];
-  }
-
-  const targetCode = String(hydrant.hydrantCode || hydrant.title || '').trim().toUpperCase();
-  if (!targetCode) return null;
-
-  return (
-    Object.values(logsMap).find(
-      (item) => String(item?.hydrantCode || item?.hydrantId || '').trim().toUpperCase() === targetCode
-    ) || null
-  );
-};
-
-// 🖼️ ย่อขนาดรูปภาพฝั่ง Client ก่อนแปลงเป็น Base64 เพื่อให้ส่งไป Google Apps Script ได้ไวและเสถียร
-const compressImageFileToDataUrl = (file, maxWidth = 1280, quality = 0.75) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
-    reader.onload = () => {
-      const originalDataUrl = String(reader.result || '');
-      const img = new Image();
-      img.onerror = () => resolve(originalDataUrl);
-      img.onload = () => {
-        let targetWidth = img.width;
-        let targetHeight = img.height;
-        if (targetWidth > maxWidth) {
-          targetHeight = Math.round((targetHeight * maxWidth) / targetWidth);
-          targetWidth = maxWidth;
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(originalDataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = originalDataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
 
 const parseTeamNameAndPhones = (rawText, extraPhone = '') => {
   const combinedInput = `${String(rawText || '')} ${String(extraPhone || '')}`.trim();
@@ -360,125 +196,6 @@ const fetchTeamsFromGoogleSheet = async () => {
   });
 
   return list;
-};
-
-// 📥 ดึงข้อมูลบันทึกการระบายตะกอนจากชีต HydrantFlushLogs (พร้อมรูปภาพทั้ง 3 ช่วง)
-const fetchHydrantFlushLogsFromSheet = async () => {
-  try {
-    const appRes = await fetch(`${WEB_APP_URL}?action=hydrantFlushLogs`, { cache: 'no-store' });
-    if (appRes.ok) {
-      const appData = await appRes.json();
-      const rawList = Array.isArray(appData)
-        ? appData
-        : Array.isArray(appData?.data)
-        ? appData.data
-        : Array.isArray(appData?.logs)
-        ? appData.logs
-        : [];
-      if (rawList.length > 0) {
-        const map = {};
-        rawList.forEach((item) => {
-          const code = String(item.HydrantCode || item.hydrantCode || '').trim();
-          const id = String(item.HydrantID || item.hydrantId || code).trim();
-          if (!code && !id) return;
-          const record = {
-            flushId: item.FlushID || item.flushId || '',
-            hydrantId: id,
-            hydrantCode: code,
-            dmaZone: item.DmaZone || item.dmaZone || '',
-            lat: parseFloat(item.Latitude || item.lat) || 0,
-            lng: parseFloat(item.Longitude || item.lng) || 0,
-            coordinates: item.Coordinates || item.coordinates || '',
-            pressure: String(item.PressureBar ?? item.pressure ?? '1.00'),
-            orificeDiameterMm: String(item.OrificeDiameterMm ?? item.orificeDiameterMm ?? '100'),
-            dischargeCoeff: parseFloat(item.DischargeCoeff ?? item.dischargeCoeff ?? 0.62) || 0.62,
-            flushStartTime: parseSheetDateTimeToLocalInput(item.FlushStartTime || item.flushStartTime),
-            flushEndTime: parseSheetDateTimeToLocalInput(item.FlushEndTime || item.flushEndTime),
-            durationMinutes: parseFloat(item.DurationMinutes ?? item.durationMinutes ?? 0) || 0,
-            flowRateM3PerHr: parseFloat(item.FlowRateM3PerHr ?? item.flowRateM3PerHr ?? 0) || 0,
-            flushVolume: String(item.FlushVolume ?? item.flushVolume ?? ''),
-            photos: {
-              before: normalizePhotoObj(item.PhotoBefore || item.photoBefore || item.BeforePhoto || item.ImageBefore || item.BeforeUrl || item.photos?.before),
-              during: normalizePhotoObj(item.PhotoDuring || item.photoDuring || item.DuringPhoto || item.ImageDuring || item.DuringUrl || item.photos?.during),
-              after: normalizePhotoObj(item.PhotoAfter || item.photoAfter || item.AfterPhoto || item.ImageAfter || item.AfterUrl || item.photos?.after)
-            }
-          };
-          if (id) map[id] = record;
-          if (code) map[code.toUpperCase()] = record;
-        });
-        return map;
-      }
-    }
-  } catch (err) {
-    console.warn("Fallback to gviz for HydrantFlushLogs:", err);
-  }
-
-  const gvizUrl = `https://docs.google.com/spreadsheets/d/${FLUSH_LOGS_SHEET_ID}/gviz/tq?tqx=out:json&gid=${FLUSH_LOGS_SHEET_GID}`;
-  const response = await fetch(gvizUrl, { cache: 'no-store' });
-  if (!response.ok) return {};
-
-  const rawText = await response.text();
-  const jsonMatch = rawText.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?\s*$/);
-  if (!jsonMatch || !jsonMatch[1]) return {};
-
-  const parsed = JSON.parse(jsonMatch[1]);
-  const cols = parsed?.table?.cols || [];
-  const rows = parsed?.table?.rows || [];
-
-  const colIndexMap = {};
-  cols.forEach((col, idx) => {
-    const key = String(col?.label || col?.id || '').trim().toLowerCase();
-    if (key) colIndexMap[key] = idx;
-  });
-
-  const getCell = (cells, keys, fallbackIdx = -1) => {
-    for (const k of keys) {
-      const idx = colIndexMap[k];
-      if (idx !== undefined && cells[idx]) {
-        return cells[idx].f ?? cells[idx].v ?? '';
-      }
-    }
-    if (fallbackIdx >= 0 && cells[fallbackIdx]) {
-      return cells[fallbackIdx].f ?? cells[fallbackIdx].v ?? '';
-    }
-    return '';
-  };
-
-  const map = {};
-  rows.forEach((r) => {
-    const cells = r?.c || [];
-    const flushId = String(getCell(cells, ['flushid'], 0)).trim();
-    const hydrantId = String(getCell(cells, ['hydrantid'], 1)).trim();
-    const hydrantCode = String(getCell(cells, ['hydrantcode'], 2)).trim();
-    if (!hydrantCode || hydrantCode.toLowerCase() === 'hydrantcode') return;
-
-    const record = {
-      flushId,
-      hydrantId: hydrantId || hydrantCode,
-      hydrantCode,
-      dmaZone: String(getCell(cells, ['dmazone'], 3)).trim(),
-      lat: parseFloat(getCell(cells, ['latitude'], 4)) || 0,
-      lng: parseFloat(getCell(cells, ['longitude'], 5)) || 0,
-      coordinates: String(getCell(cells, ['coordinates'], 6)).trim(),
-      pressure: String(getCell(cells, ['pressurebar', 'pressure'], 7) || '1.00').trim(),
-      orificeDiameterMm: String(getCell(cells, ['orificediametermm', 'orificediameter'], 8) || '100').trim(),
-      dischargeCoeff: parseFloat(getCell(cells, ['dischargecoeff'], 9)) || 0.62,
-      flushStartTime: parseSheetDateTimeToLocalInput(getCell(cells, ['flushstarttime'], 10)),
-      flushEndTime: parseSheetDateTimeToLocalInput(getCell(cells, ['flushendtime'], 11)),
-      durationMinutes: parseFloat(getCell(cells, ['durationminutes', 'duration'], 12)) || 0,
-      flowRateM3PerHr: parseFloat(getCell(cells, ['flowratem3perhr'], 13)) || 0,
-      flushVolume: String(getCell(cells, ['flushvolume', 'volumem3'], 14)).trim(),
-      photos: {
-        before: normalizePhotoObj(getCell(cells, ['photobefore', 'beforephoto', 'imgbefore', 'imagebefore', 'beforeurl'], 15)),
-        during: normalizePhotoObj(getCell(cells, ['photoduring', 'duringphoto', 'imgduring', 'imageduring', 'duringurl'], 16)),
-        after: normalizePhotoObj(getCell(cells, ['photoafter', 'afterphoto', 'imgafter', 'imageafter', 'afterurl'], 17))
-      }
-    };
-    map[record.hydrantId] = record;
-    map[hydrantCode.toUpperCase()] = record;
-  });
-
-  return map;
 };
 
 const applyCustomZoneOverride = (rawLabel) => {
@@ -781,55 +498,6 @@ const calculateDailyFlowRate = (sizeMm, pressureBar) => {
   return flowRateM3PerSec * 86400;
 };
 
-// 🚿 คำนวณปริมาณน้ำระบายตะกอนตามหลักชลศาสตร์ (Orifice Discharge: Q = Cd * A * sqrt(2 * dP / rho), V = Q * t)
-const calculateFlushVolumeM3 = ({ startTimeStr, endTimeStr, pressureBar, orificeDiameterMm = 100, dischargeCoeff = 0.62 }) => {
-  const startMs = new Date(startTimeStr).getTime();
-  const endMs = new Date(endTimeStr).getTime();
-  const pressure = parseFloat(pressureBar);
-  const diaMm = parseFloat(orificeDiameterMm);
-  const cd = parseFloat(dischargeCoeff);
-
-  if (
-    isNaN(startMs) ||
-    isNaN(endMs) ||
-    endMs <= startMs ||
-    isNaN(pressure) ||
-    pressure <= 0 ||
-    isNaN(diaMm) ||
-    diaMm <= 0 ||
-    isNaN(cd) ||
-    cd <= 0
-  ) {
-    return {
-      durationSeconds: 0,
-      durationMinutes: 0,
-      flowRateM3PerSec: 0,
-      flowRateM3PerHr: 0,
-      volumeM3: 0,
-      isValid: false
-    };
-  }
-
-  const durationSeconds = (endMs - startMs) / 1000;
-  const durationMinutes = durationSeconds / 60;
-  const radiusM = (diaMm / 1000) / 2;
-  const areaM2 = Math.PI * radiusM * radiusM;
-  const deltaPPa = pressure * 100000;
-  const waterDensityKgPerM3 = 1000;
-  const velocityMPerSec = Math.sqrt((2 * deltaPPa) / waterDensityKgPerM3);
-  const flowRateM3PerSec = cd * areaM2 * velocityMPerSec;
-  const volumeM3 = flowRateM3PerSec * durationSeconds;
-
-  return {
-    durationSeconds,
-    durationMinutes,
-    flowRateM3PerSec,
-    flowRateM3PerHr: flowRateM3PerSec * 3600,
-    volumeM3,
-    isValid: true
-  };
-};
-
 const createWkbReader = (blob) => {
   let offset = 0;
   if (blob[0] === 0x47 && blob[1] === 0x50) {
@@ -1101,381 +769,6 @@ const loadValvesFromGpkg = (url) =>
     return valves;
   });
 
-// 🔥 Component ย่อยสำหรับ Popup จุดดับเพลิง และ Modal แก้ไขข้อมูลระบายตะกอน
-function FireHydrantPopupContent({ hydrant, savedLog, onSaveFlushLog, onClose }) {
-  const defaultPressure = useMemo(() => {
-    const attrPressure = parseFloat(hydrant?.attrs?.pressure ?? hydrant?.attrs?.PRESSURE ?? '');
-    return !isNaN(attrPressure) && attrPressure > 0 ? String(attrPressure) : '1.00';
-  }, [hydrant]);
-
-  const defaultStartTime = useMemo(() => toBangkokDateTimeLocalStr(new Date()), []);
-  const defaultEndTime = useMemo(() => toBangkokDateTimeLocalStr(new Date(Date.now() + 10 * 60 * 1000)), []);
-
-  const coordText = `${Number(hydrant.lat || 0).toFixed(6)}, ${Number(hydrant.lng || 0).toFixed(6)}`;
-
-  const [pressureInput, setPressureInput] = useState(savedLog?.pressure ?? defaultPressure);
-  const [orificeDiaMm, setOrificeDiaMm] = useState(savedLog?.orificeDiameterMm ?? '100');
-  const [flushStartTimeInput, setFlushStartTimeInput] = useState(savedLog?.flushStartTime ?? savedLog?.flushTime ?? defaultStartTime);
-  const [flushEndTimeInput, setFlushEndTimeInput] = useState(savedLog?.flushEndTime ?? defaultEndTime);
-  const [photos, setPhotos] = useState({
-    before: normalizePhotoObj(savedLog?.photos?.before),
-    during: normalizePhotoObj(savedLog?.photos?.during),
-    after: normalizePhotoObj(savedLog?.photos?.after)
-  });
-  const [deletedPhotos, setDeletedPhotos] = useState({
-    before: null,
-    during: null,
-    after: null
-  });
-  const [savedNotice, setSavedNotice] = useState('');
-  const [isSavingFlush, setIsSavingFlush] = useState(false);
-
-  useEffect(() => {
-    if (savedLog) {
-      setPressureInput(savedLog.pressure ?? defaultPressure);
-      setOrificeDiaMm(savedLog.orificeDiameterMm ?? '100');
-      setFlushStartTimeInput(savedLog.flushStartTime || savedLog.flushTime || defaultStartTime);
-      setFlushEndTimeInput(savedLog.flushEndTime || defaultEndTime);
-      setPhotos({
-        before: normalizePhotoObj(savedLog.photos?.before),
-        during: normalizePhotoObj(savedLog.photos?.during),
-        after: normalizePhotoObj(savedLog.photos?.after)
-      });
-    } else {
-      setPressureInput(defaultPressure);
-      setOrificeDiaMm('100');
-      setFlushStartTimeInput(defaultStartTime);
-      setFlushEndTimeInput(defaultEndTime);
-      setPhotos({ before: null, during: null, after: null });
-    }
-    setDeletedPhotos({ before: null, during: null, after: null });
-  }, [savedLog, defaultPressure, defaultStartTime, defaultEndTime]);
-
-  const calcResult = useMemo(() => {
-    return calculateFlushVolumeM3({
-      startTimeStr: flushStartTimeInput,
-      endTimeStr: flushEndTimeInput,
-      pressureBar: pressureInput,
-      orificeDiameterMm: orificeDiaMm,
-      dischargeCoeff: 0.62
-    });
-  }, [flushStartTimeInput, flushEndTimeInput, pressureInput, orificeDiaMm]);
-
-  const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0.000';
-
-  const handlePhotoChange = async (stageKey, e) => {
-    e.stopPropagation();
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
-      setPhotos((prev) => {
-        const oldPhoto = prev[stageKey];
-        if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
-          setDeletedPhotos((delPrev) => ({
-            ...delPrev,
-            [stageKey]: oldPhoto.originalUrl
-          }));
-        }
-        return {
-          ...prev,
-          [stageKey]: {
-            name: file.name,
-            dataUrl: compressedDataUrl,
-            isExisting: false
-          }
-        };
-      });
-      setSavedNotice('');
-    } catch (err) {
-      console.error('Error reading/compressing flush photo:', err);
-    }
-  };
-
-  const handleRemovePhoto = (stageKey, e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setPhotos((prev) => {
-      const oldPhoto = prev[stageKey];
-      if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
-        setDeletedPhotos((delPrev) => ({
-          ...delPrev,
-          [stageKey]: oldPhoto.originalUrl
-        }));
-      }
-      return {
-        ...prev,
-        [stageKey]: null
-      };
-    });
-    setSavedNotice('');
-  };
-
-  const handleSaveClick = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    const record = {
-      flushId: savedLog?.flushId || '',
-      hydrantId: hydrant.id,
-      hydrantCode: hydrant.hydrantCode,
-      coordinates: coordText,
-      lat: Number(hydrant.lat || 0),
-      lng: Number(hydrant.lng || 0),
-      pressure: pressureInput,
-      orificeDiameterMm: orificeDiaMm,
-      dischargeCoeff: 0.62,
-      flushStartTime: flushStartTimeInput,
-      flushTime: flushStartTimeInput,
-      flushEndTime: flushEndTimeInput,
-      durationMinutes: calcResult.isValid ? Number(calcResult.durationMinutes.toFixed(2)) : 0,
-      flowRateM3PerHr: calcResult.isValid ? Number(calcResult.flowRateM3PerHr.toFixed(3)) : 0,
-      flushVolume: autoFlushVolumeText,
-      photos,
-      deletedPhotos,
-      updatedAt: new Date().toISOString()
-    };
-
-    if (typeof onSaveFlushLog === 'function') {
-      setIsSavingFlush(true);
-      try {
-        await onSaveFlushLog(record);
-        setDeletedPhotos({ before: null, during: null, after: null });
-        setSavedNotice('บันทึกข้อมูลและรูปภาพลงฐานข้อมูล (HydrantFlushLogs) เรียบร้อยแล้ว');
-      } finally {
-        setIsSavingFlush(false);
-      }
-    } else {
-      setSavedNotice('บันทึกข้อมูลและรูปภาพเรียบร้อยแล้ว');
-    }
-  };
-
-  return (
-    <div
-      onClick={(e) => e.stopPropagation()}
-      className="p-1.5 space-y-2 text-xs font-sans text-slate-800 min-w-[265px] max-w-[360px] max-h-[520px] overflow-y-auto pr-1"
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-        <span className="font-bold text-orange-700 text-xs">
-          {savedLog ? 'แก้ไขข้อมูลระบายตะกอน' : 'ข้อมูลจุดดับเพลิง / ระบายตะกอน'}
-        </span>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
-            {savedLog?.flushId ? savedLog.flushId : 'จุดดับเพลิง'}
-          </span>
-          {typeof onClose === 'function' && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-slate-400 hover:text-slate-700 p-0.5 rounded cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 1. รหัสดับเพลิง */}
-      <div className="space-y-0.5">
-        <label className="block text-[11px] font-bold text-slate-600">1. รหัสดับเพลิง</label>
-        <input
-          type="text"
-          readOnly
-          value={hydrant.hydrantCode}
-          className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-slate-800"
-        />
-      </div>
-
-      {/* 2. พิกัด */}
-      <div className="space-y-0.5">
-        <label className="block text-[11px] font-bold text-slate-600">2. พิกัด</label>
-        <input
-          type="text"
-          readOnly
-          value={coordText}
-          className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono text-slate-700"
-        />
-      </div>
-
-      {/* 3. แรงดัน และขนาดปากจ่าย */}
-      <div className="grid grid-cols-2 gap-1.5">
-        <div className="space-y-0.5">
-          <label className="block text-[11px] font-bold text-slate-600">
-            3. แรงดัน (บาร์)
-          </label>
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            placeholder="เช่น 1.20"
-            value={pressureInput}
-            onChange={(e) => { setPressureInput(e.target.value); setSavedNotice(''); }}
-            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
-          />
-        </div>
-        <div className="space-y-0.5">
-          <label className="block text-[11px] font-bold text-slate-600">
-            ปากจ่าย (มม.)
-          </label>
-          <input
-            type="number"
-            step="1"
-            min="1"
-            value={orificeDiaMm}
-            onChange={(e) => { setOrificeDiaMm(e.target.value); setSavedNotice(''); }}
-            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
-          />
-        </div>
-      </div>
-
-      {/* 4. เวลาเปิดระบายตะกอน */}
-      <div className="space-y-0.5">
-        <label className="block text-[11px] font-bold text-slate-600">4. เวลาเปิดระบายตะกอน</label>
-        <input
-          type="datetime-local"
-          value={flushStartTimeInput}
-          onChange={(e) => { setFlushStartTimeInput(e.target.value); setSavedNotice(''); }}
-          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
-        />
-      </div>
-
-      {/* 5. วันเวลาปิดระบายตะกอน */}
-      <div className="space-y-0.5">
-        <label className="block text-[11px] font-bold text-slate-600">5. วันเวลาปิดระบายตะกอน</label>
-        <input
-          type="datetime-local"
-          value={flushEndTimeInput}
-          onChange={(e) => { setFlushEndTimeInput(e.target.value); setSavedNotice(''); }}
-          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
-        />
-      </div>
-
-      {/* 6. ปริมาณน้ำที่ระบายตะกอน (คำนวณอัตโนมัติ) */}
-      <div className="space-y-0.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <label className="font-bold text-slate-600">6. ปริมาณน้ำระบายตะกอน (ลบ.ม.)</label>
-          <span className="text-[10px] font-bold text-blue-600">
-            {calcResult.isValid ? `${calcResult.durationMinutes.toFixed(1)} นาที` : 'ตรวจสอบเวลา'}
-          </span>
-        </div>
-        <input
-          type="text"
-          readOnly
-          value={autoFlushVolumeText}
-          className="w-full bg-blue-50/80 border border-blue-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-blue-800"
-        />
-        {calcResult.isValid && (
-          <p className="text-[10px] text-slate-500 leading-tight">
-            อัตราไหล ~{calcResult.flowRateM3PerHr.toFixed(2)} ลบ.ม./ชม. (สูตร Q = Cd·A·√(2ΔP/ρ), Cd=0.62)
-          </p>
-        )}
-      </div>
-
-      {/* 7. รูปภาพ 3 ช่วง (ก่อน / ระหว่าง / หลังระบายตะกอน) */}
-      <div className="space-y-1.5 pt-1 border-t border-slate-200">
-        <label className="block text-[11px] font-bold text-slate-700">
-          7. ภาพประกอบการระบายตะกอน (ช่วงละ 1 ภาพ)
-        </label>
-        {[
-          { key: 'before', label: 'ก่อนระบายตะกอน' },
-          { key: 'during', label: 'ระหว่างระบายตะกอน' },
-          { key: 'after', label: 'หลังระบายตะกอน' }
-        ].map((stage) => {
-          const currentPhoto = photos[stage.key];
-          return (
-            <div key={stage.key} className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 space-y-1">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 flex-wrap">
-                  <Camera className="w-3 h-3 text-orange-600" />
-                  {stage.label}
-                  {currentPhoto?.isExisting && (
-                    <span className="text-[9px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">
-                      ในฐานข้อมูล
-                    </span>
-                  )}
-                  {currentPhoto && currentPhoto.isExisting === false && (
-                    <span className="text-[9px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">
-                      รูปใหม่
-                    </span>
-                  )}
-                </span>
-                {currentPhoto && (
-                  <button
-                    type="button"
-                    onClick={(e) => handleRemovePhoto(stage.key, e)}
-                    className="text-[10px] font-bold text-rose-600 hover:text-rose-700 inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" /> ลบ
-                  </button>
-                )}
-              </div>
-
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => handlePhotoChange(stage.key, e)}
-                onClick={(e) => e.stopPropagation()}
-                className="block w-full text-[10px] text-slate-600 file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 cursor-pointer"
-              />
-
-              {currentPhoto?.dataUrl ? (
-                <a
-                  href={currentPhoto.originalUrl || currentPhoto.dataUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="block group"
-                  title="คลิกเพื่อเปิดดูรูปขนาดเต็ม"
-                >
-                  <img
-                    src={currentPhoto.dataUrl}
-                    alt={stage.label}
-                    onError={(e) => {
-                      if (currentPhoto.originalUrl && e.currentTarget.src !== currentPhoto.originalUrl) {
-                        e.currentTarget.src = currentPhoto.originalUrl;
-                      }
-                    }}
-                    className="w-full h-24 object-cover rounded border border-slate-200 group-hover:opacity-90 transition"
-                  />
-                </a>
-              ) : (
-                <p className="text-[10px] text-slate-400 italic">ยังไม่มีรูปภาพช่วงนี้</p>
-              )}
-              {deletedPhotos[stage.key] && !currentPhoto && (
-                <p className="text-[10px] text-rose-600 font-semibold">
-                  ภาพเดิมจะถูกลบออกจากฐานข้อมูลเมื่อกดบันทึก
-                </p>
-              )}
-              {deletedPhotos[stage.key] && currentPhoto && (
-                <p className="text-[10px] text-amber-700 font-semibold">
-                  ภาพเดิมจะถูกลบออกจากฐานข้อมูลและแทนที่ด้วยภาพใหม่เมื่อกดบันทึก
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <button
-        type="button"
-        onClick={handleSaveClick}
-        disabled={isSavingFlush}
-        className="w-full bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-50"
-      >
-        <Save className="w-3.5 h-3.5" />
-        {isSavingFlush ? 'กำลังบันทึก...' : savedLog ? 'บันทึกการแก้ไข' : 'บันทึก'}
-      </button>
-
-      {savedNotice && (
-        <p className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 leading-snug">
-          {savedNotice}
-        </p>
-      )}
-    </div>
-  );
-}
-
 // 🖱️ ดักจับคลิกบนแผนที่
 function MapClickHandler({ onMapClick }) {
   useMapEvents({
@@ -1499,12 +792,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [hydrantsError, setHydrantsError] = useState('');
   const [showFireHydrants, setShowFireHydrants] = useState(false);
   const hasLoadedHydrantsRef = useRef(false);
-  const [hydrantFlushLogs, setHydrantFlushLogs] = useState({});
-
-  // 🔍 สถานะค้นหาจุดดับเพลิงจากรหัสดับเพลิงเพื่อแก้ไขข้อมูลระบายตะกอน
-  const [hydrantSearchCode, setHydrantSearchCode] = useState('');
-  const [hydrantSearchMessage, setHydrantSearchMessage] = useState('');
-  const [editingHydrant, setEditingHydrant] = useState(null);
 
   const [pipes, setPipes] = useState([]);
   const [loadingPipes, setLoadingPipes] = useState(false);
@@ -1529,7 +816,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [selectedDmaZone, setSelectedDmaZone] = useState(null);
   const [isPendingWindowOpen, setIsPendingWindowOpen] = useState(false);
   const externalPendingWinRef = useRef(null);
-  const pendingWinSnapshotRef = useRef('');
 
   const [selectedWaysReport, setSelectedWaysReport] = useState('ALL');
 
@@ -1545,122 +831,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [mapLayerMode, setMapLayerMode] = useState('streets');
 
   const todayStr = toBangkokDateStr(new Date());
-
-  const fetchFlushLogsList = useCallback(async () => {
-    try {
-      const logsMap = await fetchHydrantFlushLogsFromSheet();
-      if (logsMap && typeof logsMap === 'object') {
-        setHydrantFlushLogs((prev) => ({
-          ...prev,
-          ...logsMap
-        }));
-      }
-    } catch (err) {
-      console.error('Error loading HydrantFlushLogs:', err);
-    }
-  }, []);
-
-  const handleSaveHydrantFlushLog = useCallback(async (record) => {
-    const matchedZone = dmaZones.find((z) =>
-      isPointInPolygon({ lat: record.lat, lng: record.lng }, z.paths)
-    );
-
-    const enrichedRecord = {
-      ...record,
-      dmaZone: matchedZone?.name || record.dmaZone || 'นอกเขต DMA / ไม่ระบุ'
-    };
-
-    setHydrantFlushLogs((prev) => {
-      const next = { ...prev, [record.hydrantId]: enrichedRecord };
-      if (record.hydrantCode) {
-        next[record.hydrantCode.toUpperCase()] = enrichedRecord;
-      }
-      return next;
-    });
-
-    try {
-      await fetch(WEB_APP_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'saveHydrantFlush',
-          deleteOldPhotos: true,
-          deletedPhotos: record.deletedPhotos || {},
-          payload: enrichedRecord,
-          ...enrichedRecord
-        })
-      });
-    } catch (err) {
-      console.error('Error syncing hydrant flush log to Google Sheet:', err);
-    }
-  }, [dmaZones]);
-
-  const handleSearchHydrantByCode = async () => {
-    const q = hydrantSearchCode.trim().toUpperCase();
-    if (!q) {
-      setHydrantSearchMessage('กรุณากรอกรหัสดับเพลิง เช่น FH-009');
-      return;
-    }
-    setHydrantSearchMessage('');
-
-    let matchedLog =
-      hydrantFlushLogs[q] ||
-      Object.values(hydrantFlushLogs).find(
-        (l) => String(l?.hydrantCode || '').trim().toUpperCase() === q
-      );
-
-    if (!matchedLog) {
-      try {
-        const freshLogs = await fetchHydrantFlushLogsFromSheet();
-        setHydrantFlushLogs((prev) => ({ ...prev, ...freshLogs }));
-        matchedLog =
-          freshLogs[q] ||
-          Object.values(freshLogs).find(
-            (l) => String(l?.hydrantCode || '').trim().toUpperCase() === q
-          );
-      } catch (err) {
-        console.error('Error refreshing flush logs during search:', err);
-      }
-    }
-
-    let matchedHydrant = fireHydrants.find(
-      (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
-    );
-
-    if (!matchedHydrant && !hasLoadedHydrantsRef.current) {
-      try {
-        const loaded = await loadFireHydrantsFromGpkg(FIREHYDRANT_GPKG_URL);
-        setFireHydrants(loaded);
-        hasLoadedHydrantsRef.current = true;
-        matchedHydrant = loaded.find(
-          (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
-        );
-      } catch (err) {
-        console.error('Error loading hydrants during search:', err);
-      }
-    }
-
-    if (matchedHydrant || matchedLog) {
-      const targetHydrant = matchedHydrant || {
-        id: matchedLog.hydrantId,
-        hydrantCode: matchedLog.hydrantCode || q,
-        title: matchedLog.hydrantCode || q,
-        lat: matchedLog.lat || 0,
-        lng: matchedLog.lng || 0,
-        attrs: {}
-      };
-      setEditingHydrant(targetHydrant);
-      setHydrantSearchMessage(
-        matchedLog
-          ? `พบข้อมูลเดิมในตาราง HydrantFlushLogs (${matchedLog.flushId || targetHydrant.hydrantCode})`
-          : `พบจุดดับเพลิง ${targetHydrant.hydrantCode} (ยังไม่มีประวัติบันทึกเดิม)`
-      );
-    } else {
-      setEditingHydrant(null);
-      setHydrantSearchMessage(`ไม่พบรหัสดับเพลิง "${q}" ในแผนที่หรือตาราง HydrantFlushLogs`);
-    }
-  };
 
   useEffect(() => {
     const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
@@ -2032,8 +1202,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   useEffect(() => {
     fetchDmaBoundaries();
     fetchTeamsList();
-    fetchFlushLogsList();
-  }, [fetchFlushLogsList]);
+  }, []);
 
   useEffect(() => {
     if (showFireHydrants && !hasLoadedHydrantsRef.current) fetchFireHydrants();
@@ -2344,13 +1513,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     const newWin = window.open('', '_blank', 'width=1280,height=820,resizable=yes,scrollbars=yes');
     if (newWin) {
       externalPendingWinRef.current = newWin;
-      pendingWinSnapshotRef.current = JSON.stringify({
-        zoneId: selectedDmaZone.id,
-        ways: selectedWaysReport,
-        count: displayedPendingJobsInDma.length,
-        waysChoices: waysReportChoices,
-        teams: teamNamesFromTable
-      });
       setIsPendingWindowOpen(false);
       renderPendingJobsInNewWindow(
         newWin,
@@ -2388,23 +1550,10 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     };
   }, []);
 
-  // อัปเดตหน้าต่างใหม่เฉพาะเมื่อโซน/ตัวกรอง/รายการงาน/รายชื่อทีมเปลี่ยน เพื่อไม่ให้ document.write ทับขณะกำลังเลือกทีมซ่อม
   useEffect(() => {
-    const win = externalPendingWinRef.current;
-    if (!win || win.closed || !selectedDmaZone) return;
-
-    const snapshot = JSON.stringify({
-      zoneId: selectedDmaZone.id,
-      ways: selectedWaysReport,
-      count: displayedPendingJobsInDma.length,
-      waysChoices: waysReportChoices,
-      teams: teamNamesFromTable
-    });
-
-    if (snapshot !== pendingWinSnapshotRef.current) {
-      pendingWinSnapshotRef.current = snapshot;
+    if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
       renderPendingJobsInNewWindow(
-        win,
+        externalPendingWinRef.current,
         selectedDmaZone,
         displayedPendingJobsInDma,
         selectedWaysReport,
@@ -2419,9 +1568,11 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     displayedPendingJobsInDma,
     waysReportChoices,
     teamNamesFromTable,
-    selectedDmaZone,
     selectedRowKeys,
     batchSelectedTeam,
+    customTeamAssignments,
+    actionDmaUpdatedKeys,
+    selectedDmaZone,
     renderPendingJobsInNewWindow
   ]);
 
@@ -2610,7 +1761,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               fetchJobsFromSheet();
               fetchDmaBoundaries();
               fetchTeamsList();
-              fetchFlushLogsList();
               if (showFireHydrants || hasLoadedHydrantsRef.current) fetchFireHydrants();
               if (showPipes || hasLoadedPipesRef.current) fetchPipes();
               if (showValves || hasLoadedValvesRef.current) fetchValves();
@@ -2757,7 +1907,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   <th className="p-3 font-bold">วันเวลารับแจ้ง</th>
                   <th className="p-3 font-bold">สถานที่ / รายละเอียด</th>
                   <th className="p-3 font-bold">WaysReport</th>
-                  <th className="p-3 font-bold">ทีมซ่อมปัจจุบัน / เลือกทีมซ่อมใหม่</th>
+                  <th className="p-3 font-bold">ทีมซ่อมปัจจุบัน</th>
                   <th className="p-3 font-bold text-center">ActionDma</th>
                 </tr>
               </thead>
@@ -2787,27 +1937,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                       <td className="p-3 text-slate-600">{formatThaiDateTime(job.Timestamp || job.timestamp)}</td>
                       <td className="p-3 text-slate-800 font-medium">{job.Location || '-'}</td>
                       <td className="p-3">{wayVal}</td>
-                      <td className="p-3">
-                        <select
-                          value={currentTech === '-' ? '' : currentTech}
-                          onChange={(e) => {
-                            const nextTeam = e.target.value;
-                            setCustomTeamAssignments((prev) => ({ ...prev, [rowKey]: nextTeam }));
-                            setSelectedRowKeys((prev) => (prev.includes(rowKey) ? prev : [...prev, rowKey]));
-                            setBatchSelectedTeam(nextTeam);
-                            setSaveSuccessMessage('');
-                          }}
-                          className="bg-white border border-indigo-200 rounded-lg px-2 py-1 text-xs font-bold text-indigo-900 cursor-pointer max-w-[260px]"
-                        >
-                          <option value="">-- เลือกทีมซ่อม --</option>
-                          {currentTech && currentTech !== '-' && !teamNamesFromTable.includes(currentTech) && (
-                            <option value={currentTech}>{currentTech}</option>
-                          )}
-                          {teamNamesFromTable.map((teamName) => (
-                            <option key={teamName} value={teamName}>{teamName}</option>
-                          ))}
-                        </select>
-                      </td>
+                      <td className="p-3 font-bold text-indigo-800">{currentTech}</td>
                       <td className="p-3 text-center">
                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold text-[11px] border ${
                           currentAction
@@ -2827,7 +1957,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         </div>
       )}
 
-      {/* 🗺️ แผนที่ Leaflet พร้อมแถบสลับโหมดแผนที่/สัญลักษณ์จุดซ่อมด้านบน และเมนูควบคุมป๊อบอัพลอยด้านขวา */}
+      {/* 🗺️ แผนที่ Leaflet */}
       <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 space-y-3">
         <div className="bg-slate-50 border border-slate-200 p-2.5 rounded-2xl flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 px-1 flex-wrap">
@@ -2865,7 +1995,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   ? 'bg-red-50 border-red-200 text-red-700 shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
               }`}
-              title="คลิกเพื่อแสดงหรือซ่อนจุดซ่อมที่รอดำเนินการ (สีแดง)"
             >
               <span className="w-3 h-3 rounded-full bg-red-500 border-2 border-white shadow-xs shrink-0" />
               <span>จุดซ่อมที่รอดำเนินการ ({filteredPendingJobs.length})</span>
@@ -2880,7 +2009,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
               }`}
-              title="คลิกเพื่อแสดงหรือซ่อนจุดซ่อมที่ดำเนินการแล้ว (สีเขียว)"
             >
               <span className="w-3 h-3 rounded-full bg-emerald-500 border-2 border-white shadow-xs shrink-0" />
               <span>จุดซ่อมที่ดำเนินการแล้ว ({filteredCompletedJobs.length})</span>
@@ -2895,7 +2023,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   ? 'bg-sky-50 border-sky-200 text-sky-700 shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
               }`}
-              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์เส้นแนวท่อ"
             >
               <GitBranch className="w-3.5 h-3.5 text-sky-600 shrink-0" />
               <span>เส้นแนวท่อ{loadingPipes ? ' (กำลังโหลด...)' : hasLoadedPipesRef.current ? ` (${pipes.length})` : ''}</span>
@@ -2910,7 +2037,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   ? 'bg-cyan-50 border-cyan-200 text-cyan-800 shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
               }`}
-              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์ตำแหน่งประตูน้ำ"
             >
               <Sliders className="w-3.5 h-3.5 text-sky-700 shrink-0" />
               <span>ประตูน้ำ{loadingValves ? ' (กำลังโหลด...)' : hasLoadedValvesRef.current ? ` (${valves.length})` : ''}</span>
@@ -2925,7 +2051,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   ? 'bg-orange-50 border-orange-200 text-orange-700 shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-500 opacity-75 hover:opacity-100'
               }`}
-              title="คลิกเพื่อโหลดและแสดงหรือซ่อนเลเยอร์จุดดับเพลิง"
             >
               <Flame className="w-3.5 h-3.5 text-orange-600 shrink-0" />
               <span>จุดดับเพลิง{loadingHydrants ? ' (กำลังโหลด...)' : hasLoadedHydrantsRef.current ? ` (${fireHydrants.length})` : ''}</span>
@@ -2934,47 +2059,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </div>
         </div>
 
-        {/* 🔍 ช่องค้นหาจุดดับเพลิงจากรหัสดับเพลิง — แสดงเฉพาะตอนที่เลือกแสดงข้อมูลดับเพลิง */}
-        {showFireHydrants && (
-          <div className="bg-orange-50/70 border border-orange-200/80 px-3 py-2 rounded-2xl flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
-              <Flame className="w-4 h-4 text-orange-600 shrink-0" />
-              <span className="text-xs font-bold text-orange-800">ค้นหาจุดดับเพลิง (แก้ไขระบายตะกอน):</span>
-              <input
-                type="text"
-                value={hydrantSearchCode}
-                onChange={(e) => setHydrantSearchCode(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleSearchHydrantByCode(); }}
-                placeholder="กรอกรหัสดับเพลิง เช่น FH-009"
-                className="bg-white border border-orange-300 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-slate-800 w-52 outline-none focus:ring-2 focus:ring-orange-400/40"
-              />
-              <button
-                type="button"
-                onClick={handleSearchHydrantByCode}
-                className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition"
-              >
-                <Search className="w-3.5 h-3.5" />
-                ค้นหา / แก้ไข
-              </button>
-              {hydrantSearchCode && (
-                <button
-                  type="button"
-                  onClick={() => { setHydrantSearchCode(''); setHydrantSearchMessage(''); setEditingHydrant(null); }}
-                  className="text-xs text-slate-500 hover:text-slate-700 font-bold px-2 py-1 cursor-pointer"
-                >
-                  ล้าง
-                </button>
-              )}
-            </div>
-            {hydrantSearchMessage && (
-              <span className="text-[11px] font-bold text-orange-800 bg-white border border-orange-200 px-2.5 py-1 rounded-xl">
-                {hydrantSearchMessage}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* คำอธิบายสีขนาดเส้นท่อเมื่อเปิดแสดงเลเยอร์เส้นแนวท่อ */}
+        {/* คำอธิบายสีขนาดเส้นท่อ */}
         {showPipes && (
           <div className="bg-sky-50/70 border border-sky-200/80 px-3 py-2 rounded-2xl flex items-center gap-3 flex-wrap text-[11px] font-semibold text-slate-700">
             <span className="font-bold text-sky-800">สีเส้นแนวท่อ (ขนาดโดยประมาณ):</span>
@@ -2997,16 +2082,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           <div className="lg:col-span-8 xl:col-span-9 relative w-full h-[620px] rounded-2xl overflow-hidden border border-slate-200">
-            <MapContainer
-              center={defaultCenter}
-              zoom={10}
-              style={{ width: '100%', height: '100%' }}
-            >
-              <TileLayer
-                attribution={currentTile.attribution}
-                url={currentTile.url}
-              />
-
+            <MapContainer center={defaultCenter} zoom={10} style={{ width: '100%', height: '100%' }}>
+              <TileLayer attribution={currentTile.attribution} url={currentTile.url} />
               <MapClickHandler onMapClick={handleMapClick} />
 
               {dmaZones.map((zone) => {
@@ -3028,15 +2105,9 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                     }}
                   >
                     {showFloating && (
-                      <Tooltip
-                        permanent
-                        direction="center"
-                        className="dma-floating-pressure-tooltip"
-                      >
+                      <Tooltip permanent direction="center" className="dma-floating-pressure-tooltip">
                         <div className="px-2.5 py-1 rounded-xl bg-white/95 border border-slate-200 shadow-md text-slate-800 font-sans leading-tight text-center pointer-events-none">
-                          <div className="text-[11px] font-bold" style={{ color: zone.color }}>
-                            {zone.name}
-                          </div>
+                          <div className="text-[11px] font-bold" style={{ color: zone.color }}>{zone.name}</div>
                           <div className="text-[11px] font-extrabold text-slate-900 mt-0.5">
                             แรงดัน: {Number(currentPressure).toFixed(2)} บาร์
                           </div>
@@ -3051,23 +2122,15 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               })}
 
               {showPipes && pipes.map((pipe) => (
-                <Polyline
-                  key={pipe.id}
-                  positions={pipe.positions}
-                  pathOptions={pipe.style}
-                >
+                <Polyline key={pipe.id} positions={pipe.positions} pathOptions={pipe.style}>
                   <Popup>
                     <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[190px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
                         <span className="font-bold text-sky-700">{pipe.title}</span>
-                        <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                          เส้นแนวท่อ
-                        </span>
+                        <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">เส้นแนวท่อ</span>
                       </div>
                       {Object.entries(pipe.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600">
-                          <strong>{k}:</strong> {v}
-                        </p>
+                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
                       ))}
                     </div>
                   </Popup>
@@ -3083,12 +2146,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                     <Popup>
                       <div className="p-1 space-y-1 text-xs font-sans text-slate-800">
                         <div className="flex items-center justify-between gap-2 border-b pb-1">
-                          <span className="font-mono font-bold text-blue-600">
-                            {job.JobID || job.receivedNo || '-'}
-                          </span>
-                          <span className="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                            ดำเนินการแล้ว
-                          </span>
+                          <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
+                          <span className="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full">ดำเนินการแล้ว</span>
                         </div>
                         <p><strong>สถานที่:</strong> {job.Location || '-'}</p>
                         <p>
@@ -3117,12 +2176,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                     <Popup>
                       <div className="p-1 space-y-1 text-xs font-sans text-slate-800">
                         <div className="flex items-center justify-between gap-2 border-b pb-1">
-                          <span className="font-mono font-bold text-blue-600">
-                            {job.JobID || job.receivedNo || '-'}
-                          </span>
-                          <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                            รอดำเนินการ
-                          </span>
+                          <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
+                          <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full">รอดำเนินการ</span>
                         </div>
                         <p><strong>สถานที่:</strong> {job.Location || '-'}</p>
                         <p>
@@ -3142,27 +2197,17 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               })}
 
               {showValves && valves.map((valve) => (
-                <Marker
-                  key={valve.id}
-                  position={[valve.lat, valve.lng]}
-                  icon={valveIcon}
-                >
+                <Marker key={valve.id} position={[valve.lat, valve.lng]} icon={valveIcon}>
                   <Popup>
                     <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
                         <span className="font-bold text-sky-800">{valve.title}</span>
-                        <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                          ประตูน้ำ
-                        </span>
+                        <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">ประตูน้ำ</span>
                       </div>
                       {Object.entries(valve.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600">
-                          <strong>{k}:</strong> {v}
-                        </p>
+                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
                       ))}
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        {valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}
-                      </p>
+                      <p className="text-[10px] text-slate-400 font-mono">{valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}</p>
                     </div>
                   </Popup>
                 </Marker>
@@ -3175,11 +2220,17 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   icon={fireHydrantIcon}
                 >
                   <Popup>
-                    <FireHydrantPopupContent
-                      hydrant={hydrant}
-                      savedLog={findHydrantFlushLog(hydrantFlushLogs, hydrant)}
-                      onSaveFlushLog={handleSaveHydrantFlushLog}
-                    />
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                      <div className="flex items-center justify-between gap-2 border-b pb-1">
+                        <span className="font-bold text-orange-700">{hydrant.title}</span>
+                        <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">จุดดับเพลิง</span>
+                      </div>
+                      <p className="text-[11px] text-slate-700"><strong>รหัส:</strong> <span className="font-mono font-bold">{hydrant.hydrantCode}</span></p>
+                      {Object.entries(hydrant.attrs || {}).slice(0, 6).map(([k, v]) => (
+                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
+                      ))}
+                      <p className="text-[10px] text-slate-400 font-mono">{hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}</p>
+                    </div>
                   </Popup>
                 </Marker>
               ))}
@@ -3315,13 +2366,8 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: zone.color }}
-                          />
-                          <span className="text-xs font-bold text-slate-800 truncate">
-                            {zone.name}
-                          </span>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: zone.color }} />
+                          <span className="text-xs font-bold text-slate-800 truncate">{zone.name}</span>
                         </div>
                         <div className="text-[10px] text-slate-500 pl-4 mt-0.5">
                           แรงดัน: <span className="font-bold text-slate-700">{Number(currentPressure).toFixed(2)} บาร์</span>
@@ -3330,25 +2376,12 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleZoneFloating(zone.id);
-                        }}
+                        onClick={(e) => { e.stopPropagation(); toggleZoneFloating(zone.id); }}
                         className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 cursor-pointer ${
-                          isShown
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-slate-200 text-slate-600'
+                          isShown ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        {isShown ? (
-                          <>
-                            <Eye className="w-3 h-3" /> แสดง
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="w-3 h-3" /> ปิด
-                          </>
-                        )}
+                        {isShown ? (<><Eye className="w-3 h-3" /> แสดง</>) : (<><EyeOff className="w-3 h-3" /> ปิด</>)}
                       </button>
                     </div>
                   );
@@ -3358,26 +2391,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
           </aside>
         </div>
       </div>
-
-      {/* 🪟 Modal แก้ไขข้อมูลการระบายตะกอนเมื่อค้นหาด้วยรหัสดับเพลิง */}
-      {editingHydrant && (
-        <div
-          className="fixed inset-0 z-[2000] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setEditingHydrant(null)}
-        >
-          <div
-            className="bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 max-w-md w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <FireHydrantPopupContent
-              hydrant={editingHydrant}
-              savedLog={findHydrantFlushLog(hydrantFlushLogs, editingHydrant)}
-              onSaveFlushLog={handleSaveHydrantFlushLog}
-              onClose={() => setEditingHydrant(null)}
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
