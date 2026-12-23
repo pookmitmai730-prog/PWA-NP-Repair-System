@@ -1138,7 +1138,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       setVisibleFloatingZones((prev) => {
         const next = {};
         zones.forEach((z) => {
-          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : true;
+          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : false; // <-- เปลี่ยนจาก true เป็น false
         });
         return next;
       });
@@ -1229,12 +1229,12 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     setEndDate('');
   };
 
-  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] !== false;
+  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] === true;
 
   const toggleZoneFloating = (zoneId) => {
     setVisibleFloatingZones((prev) => ({
       ...prev,
-      [zoneId]: !(prev[zoneId] !== false)
+      [zoneId]: !(prev[zoneId] === true)
     }));
   };
 
@@ -2141,6 +2141,18 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
                 const technicianName = getEffectiveTechnician(job, idx);
+                const matchedZone = dmaZones.find((zone) => isPointInPolygon({ lat, lng }, zone.paths));
+                const zonePressure = matchedZone ? getZonePressureBar(matchedZone) : 1.0;
+                const rawSize = job.PipeSize || job.pipeSize || '';
+                const sizeNum = parseFloat(rawSize) || 0;
+                const dateStart = parseJobDate(job.Timestamp || job.timestamp);
+                const dateEnd = parseJobDate(job.ClosedAt || job.closedAt);
+                let durationDays = 1;
+                if (dateStart && dateEnd && dateEnd >= dateStart) {
+                  durationDays = Math.max((dateEnd - dateStart) / (1000 * 60 * 60 * 24), 0.04);
+                }
+                const estimatedLoss = sizeNum > 0 ? calculateDailyFlowRate(sizeNum, zonePressure) * durationDays : null;
+
                 return (
                   <Marker key={`done-${getJobUniqueKey(job, idx)}`} position={[lat, lng]} icon={smallGreenDotIcon}>
                     <Popup>
@@ -2160,6 +2172,18 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                         </p>
                         <p className="text-[11px] text-slate-500"><strong>แจ้ง:</strong> {formatThaiDateTime(job.Timestamp || job.timestamp)}</p>
                         <p className="text-[11px] text-slate-500"><strong>ซ่อมเสร็จ:</strong> {formatThaiDateTime(job.ClosedAt || job.closedAt)}</p>
+                        <p className="text-[11px] text-blue-700 font-bold">
+                          <strong>คาดการณ์ปริมาณน้ำสูญเสีย:</strong>{' '}
+                          {estimatedLoss !== null ? `~${estimatedLoss.toFixed(1)} ลบ.ม.` : 'ไม่สามารถคำนวณได้ (ไม่ระบุขนาดท่อ)'}
+                        </p>
+                        {estimatedLoss !== null && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-[10px] text-slate-600 leading-relaxed">
+                            <p className="font-semibold text-slate-700">หมายเหตุสูตรคำนวณ (Orifice Flow):</p>
+                            <p>• Q = Cd × A × √(2P/ρ) × 86,400 × วัน</p>
+                            <p>• รูรั่ว 2% ของพื้นที่หน้าตัดท่อ, Cd = 0.62, ρ = 1,000 กก./ลบ.ม.</p>
+                            <p>• แรงดันอ้างอิง: {Number(zonePressure).toFixed(2)} บาร์ | ระยะเวลา: {durationDays.toFixed(2)} วัน</p>
+                          </div>
+                        )}
                         <p className="text-[11px] text-slate-700"><strong>ทีมซ่อม:</strong> {technicianName}</p>
                       </div>
                     </Popup>
