@@ -679,7 +679,7 @@ export default function App() {
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer text-slate-300 hover:text-white hover:bg-slate-700/70"
                 >
                   <Link2 className="w-4 h-4" />
-                  <span>ลิงค์ระบบอื่นๆ</span>
+                  <span>ลิงค์อื่นๆ</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isLinksMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
 
