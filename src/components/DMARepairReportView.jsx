@@ -1670,29 +1670,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     selectedRowKeysRef.current = selectedRowKeys;
   }, [selectedRowKeys]);
 
-  // อัปเดตหน้าต่างป๊อปอัพเฉพาะเมื่อข้อมูลหลักเปลี่ยน (ไม่รีเฟรชทับขณะผู้ใช้กำลังคลิกเลือกทีมหรือตัวกรอง)
-  useEffect(() => {
-    if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
-      renderPendingJobsInNewWindow(
-        externalPendingWinRef.current,
-        selectedDmaZone,
-        basePendingJobsInSelectedDma,
-        selectedWaysReport,
-        waysReportChoices,
-        teamNamesFromTable,
-        selectedRowKeysRef.current,
-        batchSelectedTeamRef.current
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    basePendingJobsInSelectedDma,
-    waysReportChoices,
-    teamNamesFromTable,
-    customTeamAssignments,
-    actionDmaUpdatedKeys,
-    selectedDmaZone
-  ]);
+  // ปิดการรีเฟรชหน้าต่างป๊อปอัพอัตโนมัติ เพื่อไม่ให้ลิสต์บ็อกซ์เด้งหายขณะคลิกใช้งาน
 
   const getZonePressureBar = (zone) => {
     const realtimeVal = esp32PressuresByZone[zone.id];
