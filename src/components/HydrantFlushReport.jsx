@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Printer,
   RefreshCw,
@@ -9,7 +9,11 @@ import {
   Camera,
   MapPin,
   FileText,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Pencil,
+  Save,
+  X,
+  Trash2
 } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
@@ -57,6 +61,26 @@ const parseSheetDate = (raw) => {
   // 3. รูปแบบ ISO มาตรฐาน
   const d = new Date(str);
   return isNaN(d.getTime()) ? null : d;
+};
+
+const toDateTimeLocalValue = (raw) => {
+  const dateObj = parseSheetDate(raw);
+  if (!dateObj) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(dateObj);
+  const y = parts.find(p => p.type === 'year')?.value || '';
+  const m = parts.find(p => p.type === 'month')?.value || '';
+  const d = parts.find(p => p.type === 'day')?.value || '';
+  const h = parts.find(p => p.type === 'hour')?.value || '00';
+  const min = parts.find(p => p.type === 'minute')?.value || '00';
+  return `${y}-${m}-${d}T${h}:${min}`;
 };
 
 const formatThaiDate = (rawDate) => {
@@ -115,6 +139,7 @@ const normalizeDriveImageUrl = (rawUrl) => {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const url = rawUrl.trim();
   if (!url || url === '-') return '';
+  if (url.startsWith('data:image/')) return url;
 
   if (url.includes('drive.google.com') || url.includes('docs.google.com')) {
     const fileIdMatch =
@@ -128,6 +153,83 @@ const normalizeDriveImageUrl = (rawUrl) => {
   }
 
   return url;
+};
+
+// 🗜️ ย่อขนาดรูปภาพก่อนอัปโหลด
+const compressImageFileToDataUrl = (file, maxWidth = 1280, quality = 0.75) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+    reader.onload = () => {
+      const originalDataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onerror = () => resolve(originalDataUrl);
+      img.onload = () => {
+        let targetWidth = img.width;
+        let targetHeight = img.height;
+        if (targetWidth > maxWidth) {
+          targetHeight = Math.round((targetHeight * maxWidth) / targetWidth);
+          targetWidth = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(originalDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = originalDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+
+// 🧮 คำนวณปริมาณน้ำระบายตะกอน (ลบ.ม.)
+const calculateFlushVolumeM3 = ({ startTimeStr, endTimeStr, pressureBar, orificeDiameterMm = 100, dischargeCoeff = 0.62 }) => {
+  const startMs = parseSheetDate(startTimeStr)?.getTime() || new Date(startTimeStr).getTime();
+  const endMs = parseSheetDate(endTimeStr)?.getTime() || new Date(endTimeStr).getTime();
+  const pressure = parseFloat(pressureBar);
+  const diaMm = parseFloat(orificeDiameterMm);
+  const cd = parseFloat(dischargeCoeff);
+
+  if (
+    isNaN(startMs) ||
+    isNaN(endMs) ||
+    endMs <= startMs ||
+    isNaN(pressure) ||
+    pressure <= 0 ||
+    isNaN(diaMm) ||
+    diaMm <= 0 ||
+    isNaN(cd) ||
+    cd <= 0
+  ) {
+    return {
+      durationMinutes: 0,
+      flowRateM3PerHr: 0,
+      volumeM3: 0,
+      isValid: false
+    };
+  }
+
+  const durationSeconds = (endMs - startMs) / 1000;
+  const durationMinutes = durationSeconds / 60;
+  const radiusM = (diaMm / 1000) / 2;
+  const areaM2 = Math.PI * radiusM * radiusM;
+  const deltaPPa = pressure * 100000;
+  const waterDensityKgPerM3 = 1000;
+  const velocityMPerSec = Math.sqrt((2 * deltaPPa) / waterDensityKgPerM3);
+  const flowRateM3PerSec = cd * areaM2 * velocityMPerSec;
+  const volumeM3 = flowRateM3PerSec * durationSeconds;
+
+  return {
+    durationMinutes,
+    flowRateM3PerHr: flowRateM3PerSec * 3600,
+    volumeM3,
+    isValid: true
+  };
 };
 
 // 📥 ดึงข้อมูลเฉพาะจากแท็บ HydrantFlushLogs (คอลัมน์ A - T) ผ่าน Apps Script
@@ -181,10 +283,321 @@ const fetchHydrantFlushLogsOnly = async () => {
     }));
 };
 
+// 🪟 ป๊อบอัพ (Modal) สำหรับแก้ไขแรงดัน ปากจ่าย เวลาที่ระบายตะกอน และแก้ไขรูปภาพ (ก่อนทำ / ระหว่างทำ / หลังทำ)
+function EditFlushRecordModal({ record, onClose, onSave }) {
+  const [pressureBar, setPressureBar] = useState(
+    record.PressureBar !== null && record.PressureBar !== undefined ? String(record.PressureBar) : '1.0'
+  );
+  const [orificeDiaMm, setOrificeDiaMm] = useState(
+    record.OrificeDiameterMm !== null && record.OrificeDiameterMm !== undefined ? String(record.OrificeDiameterMm) : '100'
+  );
+  const [flushStartTime, setFlushStartTime] = useState(() => toDateTimeLocalValue(record.FlushStartTime));
+  const [flushEndTime, setFlushEndTime] = useState(() => toDateTimeLocalValue(record.FlushEndTime));
+
+  const [photos, setPhotos] = useState(() => ({
+    before: record.PhotoBeforeUrl
+      ? { name: 'รูปภาพเดิม', dataUrl: normalizeDriveImageUrl(record.PhotoBeforeUrl), originalUrl: record.PhotoBeforeUrl, isExisting: true }
+      : null,
+    during: record.PhotoDuringUrl
+      ? { name: 'รูปภาพเดิม', dataUrl: normalizeDriveImageUrl(record.PhotoDuringUrl), originalUrl: record.PhotoDuringUrl, isExisting: true }
+      : null,
+    after: record.PhotoAfterUrl
+      ? { name: 'รูปภาพเดิม', dataUrl: normalizeDriveImageUrl(record.PhotoAfterUrl), originalUrl: record.PhotoAfterUrl, isExisting: true }
+      : null
+  }));
+  const [deletedPhotos, setDeletedPhotos] = useState({ before: false, during: false, after: false });
+  const [isSaving, setIsSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  // Ref สำหรับล้างค่า input[type="file"] เมื่อกดลบรูป เพื่อให้เลือกไฟล์ใหม่หรือไฟล์เดิมซ้ำได้ทันที
+  const fileInputRefs = useRef({ before: null, during: null, after: null });
+
+  const dischargeCoeff = record.DischargeCoeff ?? 0.62;
+
+  const calcResult = useMemo(() => {
+    return calculateFlushVolumeM3({
+      startTimeStr: flushStartTime,
+      endTimeStr: flushEndTime,
+      pressureBar,
+      orificeDiameterMm: orificeDiaMm,
+      dischargeCoeff
+    });
+  }, [flushStartTime, flushEndTime, pressureBar, orificeDiaMm, dischargeCoeff]);
+
+  const handlePhotoChange = async (stageKey, e) => {
+    e.stopPropagation();
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
+      setPhotos((prev) => ({
+        ...prev,
+        [stageKey]: { name: file.name, dataUrl: compressedDataUrl, isExisting: false }
+      }));
+      setDeletedPhotos((prev) => ({ ...prev, [stageKey]: false }));
+      setNotice('');
+    } catch (err) {
+      console.error('Error compressing photo:', err);
+    } finally {
+      if (fileInputRefs.current[stageKey]) {
+        fileInputRefs.current[stageKey].value = '';
+      }
+    }
+  };
+
+  const handleRemovePhoto = (stageKey, e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    setPhotos((prev) => ({ ...prev, [stageKey]: null }));
+    setDeletedPhotos((prev) => ({ ...prev, [stageKey]: true }));
+    if (fileInputRefs.current[stageKey]) {
+      fileInputRefs.current[stageKey].value = '';
+    }
+    setNotice('');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setIsSaving(true);
+    setNotice('');
+
+    const parsedPressure = parseFloat(pressureBar);
+    const parsedOrifice = parseFloat(orificeDiaMm);
+
+    const updatedRecord = {
+      flushId: record.FlushID,
+      hydrantId: record.HydrantID || record.HydrantCode,
+      hydrantCode: record.HydrantCode,
+      dmaZone: record.DmaZone,
+      coordinates: record.Coordinates,
+      lat: record.Latitude ?? 0,
+      lng: record.Longitude ?? 0,
+      pressure: isNaN(parsedPressure) ? String(record.PressureBar ?? 1.0) : String(parsedPressure),
+      orificeDiameterMm: isNaN(parsedOrifice) ? String(record.OrificeDiameterMm ?? 100) : String(parsedOrifice),
+      dischargeCoeff,
+      flushStartTime,
+      flushTime: flushStartTime,
+      flushEndTime,
+      durationMinutes: calcResult.isValid ? Number(calcResult.durationMinutes.toFixed(2)) : 0,
+      flowRateM3PerHr: calcResult.isValid ? Number(calcResult.flowRateM3PerHr.toFixed(3)) : 0,
+      flushVolume: calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0',
+      photos,
+      deletedPhotos,
+      PhotoBeforeUrl: deletedPhotos.before ? '' : (photos.before?.dataUrl || ''),
+      PhotoDuringUrl: deletedPhotos.during ? '' : (photos.during?.dataUrl || ''),
+      PhotoAfterUrl: deletedPhotos.after ? '' : (photos.after?.dataUrl || ''),
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      await onSave(updatedRecord, record);
+      setNotice('บันทึกการแก้ไขเรียบร้อยแล้ว');
+      setTimeout(() => {
+        onClose();
+      }, 600);
+    } catch (err) {
+      console.error('Error saving edit:', err);
+      setNotice('เกิดข้อผิดพลาดในการบันทึกข้อมูล');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="no-print fixed inset-0 z-[2000] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 max-w-md w-full space-y-2 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-orange-700 text-xs">
+              แก้ไขข้อมูลจุดระบายตะกอน ({record.HydrantCode})
+            </span>
+            {record.FlushID && (
+              <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full font-mono">
+                {record.FlushID}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-2.5 text-xs font-sans text-slate-800">
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-bold text-slate-600">1. รหัสดับเพลิง (HydrantCode)</div>
+            <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-800 select-all">
+              {record.HydrantCode || '-'}
+            </div>
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-bold text-slate-600">2. พิกัด</div>
+            <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-700 select-all">
+              {record.Coordinates || '-'}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-0.5">
+              <label className="block text-[11px] font-bold text-slate-700">3. แรงดัน (บาร์) (แก้ไขได้)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={pressureBar}
+                onChange={(e) => { setPressureBar(e.target.value); setNotice(''); }}
+                className="w-full bg-white border border-orange-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <label className="block text-[11px] font-bold text-slate-700">ปากจ่าย (มม.) (แก้ไขได้)</label>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                value={orificeDiaMm}
+                onChange={(e) => { setOrificeDiaMm(e.target.value); setNotice(''); }}
+                className="w-full bg-white border border-orange-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-0.5">
+            <label className="block text-[11px] font-bold text-slate-700">4. เวลาเปิดระบายตะกอน (แก้ไขได้)</label>
+            <input
+              type="datetime-local"
+              value={flushStartTime}
+              onChange={(e) => { setFlushStartTime(e.target.value); setNotice(''); }}
+              className="w-full bg-white border border-orange-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+            />
+          </div>
+
+          <div className="space-y-0.5">
+            <label className="block text-[11px] font-bold text-slate-700">5. วันเวลาปิดระบายตะกอน (แก้ไขได้)</label>
+            <input
+              type="datetime-local"
+              value={flushEndTime}
+              onChange={(e) => { setFlushEndTime(e.target.value); setNotice(''); }}
+              className="w-full bg-white border border-orange-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400/40"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label className="font-bold text-slate-600">6. ปริมาณน้ำระบายตะกอน (ลบ.ม.)</label>
+              <span className="text-[10px] font-bold text-blue-600">
+                {calcResult.isValid ? `${calcResult.durationMinutes.toFixed(1)} นาที` : '0 นาที'}
+              </span>
+            </div>
+            <input
+              type="text"
+              readOnly
+              value={calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0'}
+              className="w-full bg-blue-50/80 border border-blue-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-blue-800"
+            />
+            <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-600 leading-relaxed space-y-0.5">
+              <div className="font-bold text-slate-700">หมายเหตุสูตรคำนวณ (Orifice Flow):</div>
+              <div className="font-mono text-slate-800">V = Cd × A × √(2 × ΔP / ρ) × t</div>
+              <div>
+                โดย Cd = {dischargeCoeff}, A = π × (D/2)² (D = {orificeDiaMm || 0} มม.), ΔP = P × 100,000 Pa (P = {pressureBar || 0} บาร์), ρ = 1,000 กก./ลบ.ม., t = ระยะเวลา (วินาที)
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1 border-t border-slate-200">
+            <label className="block text-[11px] font-bold text-slate-700">7. แก้ไขรูปภาพ (ก่อน / ระหว่าง / หลังทำ)</label>
+            {[
+              { key: 'before', label: 'ก่อนระบายตะกอน' },
+              { key: 'during', label: 'ระหว่างระบายตะกอน' },
+              { key: 'after', label: 'หลังระบายตะกอน' }
+            ].map((stage) => (
+              <div key={stage.key} className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                    <Camera className="w-3 h-3 text-orange-600" />
+                    {stage.label}
+                  </span>
+                  {photos[stage.key]?.dataUrl && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleRemovePhoto(stage.key, e)}
+                      className="text-[10px] font-bold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" /> ลบรูป
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={(el) => { fileInputRefs.current[stage.key] = el; }}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handlePhotoChange(stage.key, e)}
+                  className="block w-full text-[10px] text-slate-600 file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-bold file:bg-orange-50 file:text-orange-700 cursor-pointer"
+                />
+                {photos[stage.key]?.dataUrl ? (
+                  <img
+                    src={photos[stage.key].dataUrl}
+                    alt={stage.label}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-24 object-cover rounded border border-slate-200 bg-white"
+                  />
+                ) : (
+                  <div className="w-full h-14 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400">
+                    {deletedPhotos[stage.key] ? 'ลบรูปภาพแล้ว (กดเลือกไฟล์ด้านบนเพื่ออัปโหลดใหม่)' : 'ไม่มีรูปภาพ'}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="flex-1 bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {isSaving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+            </button>
+          </div>
+
+          {notice && (
+            <p className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 text-center">
+              {notice}
+            </p>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function HydrantFlushReport() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // State สำหรับป๊อบอัพแก้ไขข้อมูล
+  const [editingRecord, setEditingRecord] = useState(null);
 
   // 🔍 ตัวกรองข้อมูลสำหรับออกรายงาน
   const [searchQuery, setSearchQuery] = useState('');
@@ -224,6 +637,41 @@ export default function HydrantFlushReport() {
   useEffect(() => {
     loadFlushLogs();
   }, [loadFlushLogs]);
+
+  // บันทึกการแก้ไขแรงดัน ปากจ่าย เวลา และรูปภาพไปยัง Google Sheets และอัปเดตหน้าจอทันที
+  const handleSaveEditedRecord = useCallback(async (updatedRecord, originalRecord) => {
+    await fetch(WEB_APP_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'saveHydrantFlush',
+        deleteOldPhotos: true,
+        deletedPhotos: updatedRecord.deletedPhotos || {},
+        payload: updatedRecord,
+        ...updatedRecord
+      })
+    });
+
+    setLogs((prev) =>
+      prev.map((item) => {
+        if (item.FlushID !== originalRecord.FlushID) return item;
+        return {
+          ...item,
+          PressureBar: parseFloat(updatedRecord.pressure),
+          OrificeDiameterMm: parseFloat(updatedRecord.orificeDiameterMm),
+          FlushStartTime: updatedRecord.flushStartTime,
+          FlushEndTime: updatedRecord.flushEndTime,
+          DurationMinutes: updatedRecord.durationMinutes,
+          FlowRateM3PerHr: updatedRecord.flowRateM3PerHr,
+          FlushVolumeM3: Number(updatedRecord.flushVolume) || 0,
+          PhotoBeforeUrl: updatedRecord.deletedPhotos?.before ? '' : (updatedRecord.photos?.before?.dataUrl || ''),
+          PhotoDuringUrl: updatedRecord.deletedPhotos?.during ? '' : (updatedRecord.photos?.during?.dataUrl || ''),
+          PhotoAfterUrl: updatedRecord.deletedPhotos?.after ? '' : (updatedRecord.photos?.after?.dataUrl || '')
+        };
+      })
+    );
+  }, []);
 
   // รายชื่อพื้นที่ DMA จริงที่มีในฐานข้อมูล HydrantFlushLogs
   const dmaOptions = useMemo(() => {
@@ -678,7 +1126,7 @@ export default function HydrantFlushReport() {
                         </span>
                       </div>
 
-                      <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap gap-3">
+                      <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-3">
                         <span>วันที่: {formatThaiDate(item.FlushStartTime)}</span>
                         <span>
                           เวลา: {formatThaiTimeOnly(item.FlushStartTime)} - {formatThaiTimeOnly(item.FlushEndTime)}
@@ -689,6 +1137,14 @@ export default function HydrantFlushReport() {
                         <span className="text-blue-700 font-bold">
                           ปริมาณน้ำ: {item.FlushVolumeM3 !== null ? `${item.FlushVolumeM3.toFixed(3)} ลบ.ม.` : '-'}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingRecord(item)}
+                          className="no-print bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 px-2.5 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          แก้ไข
+                        </button>
                       </div>
                     </div>
 
@@ -751,6 +1207,15 @@ export default function HydrantFlushReport() {
           </div>
         </div>
       </div>
+
+      {/* 🪟 ป๊อบอัพ (Modal) สำหรับแก้ไขแรงดัน ปากจ่าย เวลา และรูปภาพ */}
+      {editingRecord && (
+        <EditFlushRecordModal
+          record={editingRecord}
+          onClose={() => setEditingRecord(null)}
+          onSave={handleSaveEditedRecord}
+        />
+      )}
     </div>
   );
 }
