@@ -70,6 +70,12 @@ const getWaysReportValue = (job) => {
     job?.waysReport ||
     job?.WayReport ||
     job?.wayReport ||
+    job?.ReportChannel ||
+    job?.Channel ||
+    job?.channel ||
+    job?.Source ||
+    job?.['ช่องทางรับแจ้ง'] ||
+    job?.['ช่องทาง'] ||
     ''
   ).trim();
 };
@@ -778,6 +784,22 @@ function MapClickHandler({ onMapClick }) {
   });
   return null;
 }
+// 🗺️ ดักจับการคลิกและย้ายมุมมองแผนที่ภายใน Modal แก้ไขพิกัด
+function EditCoordsMapController({ lat, lng, onPickCoords }) {
+  const map = useMapEvents({
+    click: (e) => {
+      onPickCoords(e.latlng.lat, e.latlng.lng);
+    },
+  });
+
+  useEffect(() => {
+    if (!isNaN(lat) && !isNaN(lng)) {
+      map.setView([lat, lng], map.getZoom(), { animate: true });
+    }
+  }, [lat, lng, map]);
+
+  return null;
+}
 
 export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) {
   const [jobsData, setJobsData] = useState([]);
@@ -825,6 +847,58 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [actionDmaUpdatedKeys, setActionDmaUpdatedKeys] = useState({});
   const [isBatchSaving, setIsBatchSaving] = useState(false);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState('');
+
+  // 📍 State สำหรับหน้าต่างแก้ไขพิกัดเมื่อดับเบิลคลิกจุดซ่อมสีเขียว
+  const [editingCoordsJob, setEditingCoordsJob] = useState(null);
+  const [editLat, setEditLat] = useState('');
+  const [editLng, setEditLng] = useState('');
+  const [isSavingCoords, setIsSavingCoords] = useState(false);
+
+  const handleOpenEditCoords = (job) => {
+    setEditingCoordsJob(job);
+    setEditLat(String(job.Latitude || job.latitude || ''));
+    setEditLng(String(job.Longitude || job.longitude || ''));
+  };
+
+  const handleSaveCoords = async (e) => {
+    e.preventDefault();
+    if (!editingCoordsJob) return;
+    const latNum = parseFloat(editLat);
+    const lngNum = parseFloat(editLng);
+    if (isNaN(latNum) || isNaN(lngNum)) {
+      alert('กรุณากรอกค่าพิกัด Latitude และ Longitude เป็นตัวเลขที่ถูกต้อง');
+      return;
+    }
+
+    setIsSavingCoords(true);
+    const targetKey = getJobUniqueKey(editingCoordsJob);
+
+    setJobsData((prevList) =>
+      (prevList || []).map((item, idx) => {
+        if (getJobUniqueKey(item, idx) === targetKey) {
+          return {
+            ...item,
+            Latitude: latNum,
+            latitude: latNum,
+            Longitude: lngNum,
+            longitude: lngNum
+          };
+        }
+        return item;
+      })
+    );
+
+    await syncJobUpdateToSheet(editingCoordsJob, {
+      Latitude: latNum,
+      latitude: latNum,
+      Longitude: lngNum,
+      longitude: lngNum
+    });
+
+    setIsSavingCoords(false);
+    setEditingCoordsJob(null);
+    setSaveSuccessMessage(`อัปเดตพิกัด (${latNum.toFixed(6)}, ${lngNum.toFixed(6)}) เรียบร้อยแล้ว`);
+  };
 
   const [showPendingMarkers, setShowPendingMarkers] = useState(true);
   const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
@@ -1274,14 +1348,15 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               const isChecked = selectedKeys.includes(rowKey);
               const techName = getEffectiveTechnician(job, idx);
               const actionVal = getEffectiveActionDma(job, idx);
-              const wayText = getWaysReportValue(job) || '-';
+              const wayRaw = getWaysReportValue(job);
+              const wayText = wayRaw || '-';
               const jobIdText = job.JobID || job.receivedNo || job.id || '-';
               const timeText = formatThaiDateTime(job.Timestamp || job.timestamp);
               const locText = job.Location || '-';
               const descText = job.IssueType || job.Description || '-';
 
               return `
-                <tr data-row-key="${escapeHtml(rowKey)}">
+                <tr data-row-key="${escapeHtml(rowKey)}" data-way="${escapeHtml(wayRaw)}">
                   <td style="text-align:center;padding:12px;">
                     <input type="checkbox" class="row-check" value="${escapeHtml(rowKey)}" ${isChecked ? 'checked' : ''} style="width:16px;height:16px;cursor:pointer;" />
                   </td>
@@ -1312,7 +1387,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             .join('');
 
     const waysOptionHtml = [
-      `<option value="ALL" ${waysFilter === 'ALL' ? 'selected' : ''}>ทั้งหมด (${basePendingJobsInSelectedDma.length})</option>`,
+      `<option value="ALL" ${waysFilter === 'ALL' ? 'selected' : ''}>ทั้งหมด (${rows.length})</option>`,
       ...waysOptions.map(
         (w) => `<option value="${escapeHtml(w)}" ${waysFilter === w ? 'selected' : ''}>${escapeHtml(w)}</option>`
       )
@@ -1363,7 +1438,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
         <div class="topbar">
           <div>
             <h1><span class="badge-dot"></span> จุดซ่อมที่ยังไม่ดำเนินการ — ${escapeHtml(zone.name)}</h1>
-            <p>แสดง ${rows.length} รายการ • เลือกไว้ ${selectedKeys.length} รายการ • เลือกทีมซ่อมแล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดต ActionDma = "${escapeHtml(zone.name)}"</p>
+            <p id="winSummaryText">แสดง ${rows.length} รายการ • เลือกไว้ ${selectedKeys.length} รายการ • เลือกทีมซ่อมแล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดต ActionDma = "${escapeHtml(zone.name)}"</p>
           </div>
         </div>
 
@@ -1408,27 +1483,61 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
             const saveBtnEl = document.getElementById('winSaveBtn');
             const checkAllEl = document.getElementById('winCheckAll');
             const bannerEl = document.getElementById('winSaveBanner');
+            const summaryEl = document.getElementById('winSummaryText');
             const chosenDmaLabel = ${JSON.stringify(zone.name)};
 
+            const getVisibleRows = () =>
+              Array.from(document.querySelectorAll('tbody tr[data-row-key]')).filter(
+                (tr) => tr.style.display !== 'none'
+              );
+
             const getCheckedKeys = () =>
-              Array.from(document.querySelectorAll('.row-check:checked')).map((el) => el.value);
+              getVisibleRows()
+                .map((tr) => tr.querySelector('.row-check'))
+                .filter((c) => c && c.checked)
+                .map((c) => c.value);
+
+            const updateSummary = () => {
+              const visibleCount = getVisibleRows().length;
+              const checkedCount = getCheckedKeys().length;
+              if (summaryEl) {
+                summaryEl.textContent = 'แสดง ' + visibleCount + ' รายการ • เลือกไว้ ' + checkedCount + ' รายการ • เลือกทีมซ่อมแล้วกดปุ่ม "บันทึกข้อมูล" เพื่ออัปเดต ActionDma = "' + chosenDmaLabel + '"';
+              }
+            };
 
             const syncSelectAllState = () => {
-              const allChecks = Array.from(document.querySelectorAll('.row-check'));
+              const visibleChecks = getVisibleRows()
+                .map((tr) => tr.querySelector('.row-check'))
+                .filter(Boolean);
               if (checkAllEl) {
-                checkAllEl.checked = allChecks.length > 0 && allChecks.every((c) => c.checked);
+                checkAllEl.checked = visibleChecks.length > 0 && visibleChecks.every((c) => c.checked);
               }
+              updateSummary();
               if (window.opener && typeof window.opener.__onDmaPendingSelectionChange === 'function') {
                 window.opener.__onDmaPendingSelectionChange(getCheckedKeys());
               }
+            };
+
+            // กรองแถวในตารางทันทีโดยไม่ต้องรีโหลดหน้าต่างใหม่
+            const applyLocalFilter = (selectedWay) => {
+              document.querySelectorAll('tbody tr[data-row-key]').forEach((tr) => {
+                const rowWay = tr.getAttribute('data-way') || '';
+                if (!selectedWay || selectedWay === 'ALL' || rowWay === selectedWay) {
+                  tr.style.display = '';
+                } else {
+                  tr.style.display = 'none';
+                }
+              });
+              syncSelectAllState();
             };
 
             syncSelectAllState();
 
             if (checkAllEl) {
               checkAllEl.addEventListener('change', function() {
-                document.querySelectorAll('.row-check').forEach((c) => {
-                  c.checked = checkAllEl.checked;
+                getVisibleRows().forEach((tr) => {
+                  const c = tr.querySelector('.row-check');
+                  if (c) c.checked = checkAllEl.checked;
                 });
                 syncSelectAllState();
               });
@@ -1440,9 +1549,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
             if (waysEl) {
               waysEl.addEventListener('change', function() {
-                if (window.opener && typeof window.opener.__onDmaPendingWaysFilterChange === 'function') {
-                  window.opener.__onDmaPendingWaysFilterChange(waysEl.value);
-                }
+                applyLocalFilter(waysEl.value);
               });
             }
 
@@ -1504,7 +1611,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
   const handleOpenPendingNewWindow = () => {
     if (!selectedDmaZone) return;
-    const initialKeys = displayedPendingJobsInDma.map((j, idx) => getJobUniqueKey(j, idx));
+    const initialKeys = basePendingJobsInSelectedDma.map((j, idx) => getJobUniqueKey(j, idx));
     const defaultTeam = batchSelectedTeam || teamNamesFromTable[0] || '';
     setSelectedRowKeys(initialKeys);
     setBatchSelectedTeam(defaultTeam);
@@ -1517,7 +1624,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       renderPendingJobsInNewWindow(
         newWin,
         selectedDmaZone,
-        displayedPendingJobsInDma,
+        basePendingJobsInSelectedDma,
         selectedWaysReport,
         waysReportChoices,
         teamNamesFromTable,
@@ -1550,30 +1657,41 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     };
   }, []);
 
+  // เก็บค่าล่าสุดของทีมที่เลือกและแถวที่ติ๊กไว้ เพื่อไม่ให้เกิดปัญหาค่าเก่าเวลาหน้าต่างอัปเดต
+  const batchSelectedTeamRef = useRef(batchSelectedTeam);
+  const selectedRowKeysRef = useRef(selectedRowKeys);
+
+  useEffect(() => {
+    batchSelectedTeamRef.current = batchSelectedTeam;
+  }, [batchSelectedTeam]);
+
+  useEffect(() => {
+    selectedRowKeysRef.current = selectedRowKeys;
+  }, [selectedRowKeys]);
+
+  // อัปเดตหน้าต่างป๊อปอัพเฉพาะเมื่อข้อมูลหลักเปลี่ยน (ไม่รีเฟรชทับขณะผู้ใช้กำลังคลิกเลือกทีม)
+  // อัปเดตหน้าต่างป๊อปอัพเฉพาะเมื่อข้อมูลหลักเปลี่ยน (ไม่รีเฟรชทับขณะผู้ใช้กำลังคลิกเลือกทีมหรือตัวกรอง)
   useEffect(() => {
     if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
       renderPendingJobsInNewWindow(
         externalPendingWinRef.current,
         selectedDmaZone,
-        displayedPendingJobsInDma,
+        basePendingJobsInSelectedDma,
         selectedWaysReport,
         waysReportChoices,
         teamNamesFromTable,
-        selectedRowKeys,
-        batchSelectedTeam
+        selectedRowKeysRef.current,
+        batchSelectedTeamRef.current
       );
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    selectedWaysReport,
-    displayedPendingJobsInDma,
+    basePendingJobsInSelectedDma,
     waysReportChoices,
     teamNamesFromTable,
-    selectedRowKeys,
-    batchSelectedTeam,
     customTeamAssignments,
     actionDmaUpdatedKeys,
-    selectedDmaZone,
-    renderPendingJobsInNewWindow
+    selectedDmaZone
   ]);
 
   const getZonePressureBar = (zone) => {
@@ -2137,6 +2255,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 </Polyline>
               ))}
 
+              {/* จุดที่ 3: จุดซ่อมสีเขียว (คลิก 1 ครั้งดูข้อมูล และกดปุ่ม "แก้ไขพิกัด" ใน Popup) */}
               {showCompletedMarkers && filteredCompletedJobs.map((job, idx) => {
                 const lat = parseFloat(job.Latitude || job.latitude);
                 const lng = parseFloat(job.Longitude || job.longitude);
@@ -2154,7 +2273,11 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 const estimatedLoss = sizeNum > 0 ? calculateDailyFlowRate(sizeNum, zonePressure) * durationDays : null;
 
                 return (
-                  <Marker key={`done-${getJobUniqueKey(job, idx)}`} position={[lat, lng]} icon={smallGreenDotIcon}>
+                  <Marker
+                    key={`done-${getJobUniqueKey(job, idx)}`}
+                    position={[lat, lng]}
+                    icon={smallGreenDotIcon}
+                  >
                     <Popup>
                       <div className="p-1 space-y-1 text-xs font-sans text-slate-800">
                         <div className="flex items-center justify-between gap-2 border-b pb-1">
@@ -2185,6 +2308,21 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                           </div>
                         )}
                         <p className="text-[11px] text-slate-700"><strong>ทีมซ่อม:</strong> {technicianName}</p>
+                        <div className="flex items-center justify-between gap-2 pt-1.5 mt-1 border-t border-slate-200 flex-wrap">
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            พิกัด: {lat.toFixed(6)}, {lng.toFixed(6)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenEditCoords(job);
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            แก้ไขพิกัด
+                          </button>
+                        </div>
                       </div>
                     </Popup>
                   </Marker>
@@ -2413,6 +2551,125 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               )}
             </div>
           </aside>
+          {/* 📝 กล่องแก้ไขพิกัดพร้อมแผนที่เลื่อนหาตำแหน่งได้ */}
+      {editingCoordsJob && (() => {
+        const parsedEditLat = parseFloat(editLat);
+        const parsedEditLng = parseFloat(editLng);
+        const hasValidCoords = !isNaN(parsedEditLat) && !isNaN(parsedEditLng);
+        const markerCenter = hasValidCoords ? [parsedEditLat, parsedEditLng] : defaultCenter;
+
+        return (
+          <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSaveCoords}
+              className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-lg w-full p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <MapPin className="w-5 h-5 text-emerald-600" />
+                    แก้ไขพิกัดจุดซ่อม
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    เลขที่รับแจ้ง:{' '}
+                    <span className="font-mono font-bold text-blue-600">
+                      {editingCoordsJob.JobID || editingCoordsJob.receivedNo || '-'}
+                    </span>
+                    {' '}• คลิกบนแผนที่หรือลากหมุดสีเขียวเพื่อเปลี่ยนตำแหน่ง
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingCoordsJob(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-xl cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 🗺️ แผนที่เลือกตำแหน่งใหม่ */}
+              <div className="w-full h-[240px] rounded-2xl overflow-hidden border border-slate-200">
+                <MapContainer
+                  center={markerCenter}
+                  zoom={16}
+                  style={{ width: '100%', height: '100%' }}
+                >
+                  <TileLayer
+                    attribution={currentTile.attribution}
+                    url={currentTile.url}
+                  />
+                  <EditCoordsMapController
+                    lat={parsedEditLat}
+                    lng={parsedEditLng}
+                    onPickCoords={(newLat, newLng) => {
+                      setEditLat(newLat.toFixed(6));
+                      setEditLng(newLng.toFixed(6));
+                    }}
+                  />
+                  {hasValidCoords && (
+                    <Marker
+                      position={markerCenter}
+                      icon={smallGreenDotIcon}
+                      draggable={true}
+                      eventHandlers={{
+                        dragend: (e) => {
+                          const pos = e.target.getLatLng();
+                          setEditLat(pos.lat.toFixed(6));
+                          setEditLng(pos.lng.toFixed(6));
+                        }
+                      }}
+                    />
+                  )}
+                </MapContainer>
+              </div>
+
+              {/* ช่องกรอกพิกัดแบบแก้ไขตัวเลขได้โดยตรง */}
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Latitude (ละติจูด)</label>
+                  <input
+                    type="text"
+                    value={editLat}
+                    onChange={(e) => setEditLat(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
+                    placeholder="เช่น 17.415700"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Longitude (ลองจิจูด)</label>
+                  <input
+                    type="text"
+                    value={editLng}
+                    onChange={(e) => setEditLng(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
+                    placeholder="เช่น 104.787700"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingCoordsJob(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCoords}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  {isSavingCoords ? 'กำลังบันทึก...' : 'บันทึกพิกัด'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
         </div>
       </div>
     </div>
