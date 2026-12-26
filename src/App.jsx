@@ -29,7 +29,9 @@ import {
   MapPin,
   Droplets,
   Wrench,
-  PlusCircle
+  PlusCircle,
+  ExternalLink,
+  Link2
 } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App
@@ -112,9 +114,11 @@ export default function App() {
   const [currentView, setCurrentView] = useState('dashboard');
   const [isReportsMenuOpen, setIsReportsMenuOpen] = useState(false);
   const [isFlushMenuOpen, setIsFlushMenuOpen] = useState(false);
+  const [isLinksMenuOpen, setIsLinksMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMobileReportsOpen, setIsMobileReportsOpen] = useState(true);
   const [isMobileFlushOpen, setIsMobileFlushOpen] = useState(true);
+  const [isMobileLinksOpen, setIsMobileLinksOpen] = useState(true);
 
   const [jobs, setJobs] = useState([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
@@ -126,6 +130,7 @@ export default function App() {
 
   const reportsDropdownRef = useRef(null);
   const flushDropdownRef = useRef(null);
+  const linksDropdownRef = useRef(null);
 
   const fetchJobsFromSheet = async () => {
     setLoadingJobs(true);
@@ -183,6 +188,9 @@ export default function App() {
       if (flushDropdownRef.current && !flushDropdownRef.current.contains(event.target)) {
         setIsFlushMenuOpen(false);
       }
+      if (linksDropdownRef.current && !linksDropdownRef.current.contains(event.target)) {
+        setIsLinksMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -192,6 +200,7 @@ export default function App() {
     setCurrentView(view);
     setIsReportsMenuOpen(false);
     setIsFlushMenuOpen(false);
+    setIsLinksMenuOpen(false);
     setIsMobileMenuOpen(false);
   };
 
@@ -352,6 +361,7 @@ export default function App() {
     setIsMobileMenuOpen(false);
     setIsReportsMenuOpen(false);
     setIsFlushMenuOpen(false);
+    setIsLinksMenuOpen(false);
   };
 
   const stats = {
@@ -486,6 +496,24 @@ export default function App() {
     { id: 'report_dma_repair', label: '3. รายงานจุดซ่อมท่อในแต่ละ DMA', icon: MapPin, desc: 'วิเคราะห์จุดแตกรั่วแยกตามพื้นที่' }
   ];
 
+  // ✅ รายการเมนูลิงค์ระบบอื่นๆ (เปิดในแท็บใหม่)
+  const externalLinkItems = [
+    {
+      id: 'smart_pump',
+      label: 'ระบบควบคุมบูตเตอร์ปั้ม',
+      url: 'https://smart-pump-control.vercel.app/',
+      icon: ExternalLink,
+      desc: 'เปิดระบบควบคุมบูตเตอร์ปั้ม (แท็บใหม่)'
+    },
+    {
+      id: 'dmama3',
+      label: 'DMAMA3',
+      url: 'https://dmama.pwa.co.th/login',
+      icon: ExternalLink,
+      desc: 'เข้าสู่ระบบ DMAMA3 ของ กปภ. (แท็บใหม่)'
+    }
+  ];
+
   const isFlushActive = flushMenuItems.some(item => item.id === currentView);
   const isReportActive = reportMenuItems.some(item => item.id === currentView);
   const isFieldActive = currentView === 'field';
@@ -550,6 +578,7 @@ export default function App() {
                   onClick={() => {
                     setIsFlushMenuOpen(!isFlushMenuOpen);
                     setIsReportsMenuOpen(false);
+                    setIsLinksMenuOpen(false);
                   }}
                   className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
                     isFlushActive
@@ -597,6 +626,7 @@ export default function App() {
                   onClick={() => {
                     setIsReportsMenuOpen(!isReportsMenuOpen);
                     setIsFlushMenuOpen(false);
+                    setIsLinksMenuOpen(false);
                   }}
                   className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
                     isReportActive
@@ -632,6 +662,48 @@ export default function App() {
                             <div className={`text-[11px] mt-0.5 ${isActive ? 'text-sky-100' : 'text-slate-400'}`}>{item.desc}</div>
                           </div>
                         </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 🆕 Dropdown ลิงค์ระบบอื่นๆ */}
+              <div className="relative" ref={linksDropdownRef}>
+                <button
+                  onClick={() => {
+                    setIsLinksMenuOpen(!isLinksMenuOpen);
+                    setIsFlushMenuOpen(false);
+                    setIsReportsMenuOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer text-slate-300 hover:text-white hover:bg-slate-700/70"
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>ลิงค์ระบบอื่นๆ</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isLinksMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isLinksMenuOpen && (
+                  <div className="absolute left-0 mt-2.5 w-72 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
+                    {externalLinkItems.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <a
+                          key={item.id}
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setIsLinksMenuOpen(false)}
+                          className="w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-3 cursor-pointer text-slate-300 hover:bg-slate-800 hover:text-white"
+                        >
+                          <div className="p-1.5 rounded-lg shrink-0 mt-0.5 bg-slate-800 text-violet-400">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-semibold leading-snug">{item.label}</div>
+                            <div className="text-[11px] mt-0.5 text-slate-400">{item.desc}</div>
+                          </div>
+                        </a>
                       );
                     })}
                   </div>
@@ -800,6 +872,41 @@ export default function App() {
                         <Icon className="w-4 h-4 shrink-0" />
                         <span>{item.label}</span>
                       </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 🆕 กลุ่มเมนูลิงค์ระบบอื่นๆ */}
+            <div className="bg-slate-800/50 border border-slate-700/60 rounded-2xl overflow-hidden">
+              <button
+                onClick={() => setIsMobileLinksOpen(!isMobileLinksOpen)}
+                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-violet-300 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Link2 className="w-5 h-5" />
+                  <span>ลิงค์ระบบอื่นๆ</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 transition-transform ${isMobileLinksOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isMobileLinksOpen && (
+                <div className="px-2 pb-2 space-y-1">
+                  {externalLinkItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setIsMobileMenuOpen(false)}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-xs transition cursor-pointer text-slate-300 hover:bg-slate-700/70 hover:text-white"
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </a>
                     );
                   })}
                 </div>
