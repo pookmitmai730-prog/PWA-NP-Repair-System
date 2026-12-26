@@ -64,6 +64,18 @@ const CUSTOM_ZONE_OVERRIDES = {
   '6af04d4f8d0faf878827f0f1': 'น.ค่ายพระยอดเมืองขวางจ่ายภายในค่าย',
 };
 
+// 🔎 ช่วยดึงค่าจาก attributes โดยไม่สนตัวพิมพ์เล็ก-ใหญ่
+const pickAttrValue = (attrs, candidateKeys, fallback = '-') => {
+  if (!attrs || typeof attrs !== 'object') return fallback;
+  const entries = Object.entries(attrs);
+  for (const key of candidateKeys) {
+    const targetLower = String(key).toLowerCase();
+    const matched = entries.find(([k, v]) => String(k).toLowerCase() === targetLower && v !== null && v !== undefined && String(v).trim() !== '');
+    if (matched) return String(matched[1]).trim();
+  }
+  return fallback;
+};
+
 const getWaysReportValue = (job) => {
   return String(
     job?.WaysReport ||
@@ -726,12 +738,29 @@ const loadFireHydrantsFromGpkg = (url) =>
     values.forEach((row, rowIdx) => {
       const coordsList = parseGeoPackagePoint(geomIdx >= 0 ? row[geomIdx] : null);
       const attrs = extractFeatureAttrs(row, columns, geomIdx);
-      const hydrantCode = attrs.code || attrs.CODE || attrs.id || attrs.ID || attrs.hydrant_id || attrs.HYDRANT_ID || attrs.name || attrs.NAME || `FH-${String(rowIdx + 1).padStart(3, '0')}`;
+      const hydrantCode = pickAttrValue(
+        attrs,
+        ['hydrant_id', 'hydrantId', 'firehydrant_id', 'code', 'id', 'fid', 'name', 'รหัสดับเพลิง'],
+        `FH-${String(rowIdx + 1).padStart(3, '0')}`
+      );
+      const hydrantSize = pickAttrValue(
+        attrs,
+        ['size', 'sizeId', 'size_id', 'diameter', 'dia', 'hydrant_size', 'pipesize', 'ขนาด', 'ขนาดดับเพลิง'],
+        '-'
+      );
       const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || hydrantCode;
 
       coordsList.forEach(([lat, lng], ptIdx) => {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-          hydrants.push({ id: `hydrant-${rowIdx}-${ptIdx}`, hydrantCode, title, lat, lng, attrs });
+          hydrants.push({
+            id: `hydrant-${rowIdx}-${ptIdx}`,
+            hydrantCode,
+            hydrantSize,
+            title,
+            lat,
+            lng,
+            attrs
+          });
         }
       });
     });
@@ -746,12 +775,50 @@ const loadPipesFromGpkg = (url) =>
       const attrs = extractFeatureAttrs(row, columns, geomIdx);
       const sizeIdVal = attrs.sizeId ?? attrs.sizeID ?? attrs.SIZEID ?? attrs.size_id ?? attrs.SIZE_ID ?? '';
       const sizeVal = sizeIdVal || attrs.size || attrs.SIZE || attrs.diameter || attrs.DIAMETER || attrs.pipesize || attrs.PIPESIZE || attrs.dia || attrs.DIA || '';
-      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || (sizeIdVal ? `แนวท่อ sizeId: ${sizeIdVal}` : sizeVal ? `แนวท่อขนาด ${sizeVal}` : `แนวท่อ #${rowIdx + 1}`);
+      const pipeCode = pickAttrValue(
+        attrs,
+        ['pipe_id', 'pipeId', 'code', 'id', 'fid', 'name', 'รหัสท่อ'],
+        `PIPE-${String(rowIdx + 1).padStart(3, '0')}`
+      );
+      const pipeSizeDisplay = pickAttrValue(
+        attrs,
+        ['size', 'sizeId', 'size_id', 'diameter', 'dia', 'pipesize', 'pipe_size', 'ขนาด', 'ขนาดท่อ'],
+        sizeVal || '-'
+      );
+      const pipeType = pickAttrValue(
+        attrs,
+        ['typeId', 'type_id', 'type', 'pipeType', 'pipe_type', 'material', 'mat', 'ชนิด', 'ชนิดท่อ'],
+        '-'
+      );
+      const pipeClass = pickAttrValue(
+        attrs,
+        ['class', 'classId', 'class_id', 'pipeClass', 'pipe_class', 'คลาส', 'คลาสท่อ'],
+        '-'
+      );
+      const installYear = pickAttrValue(
+        attrs,
+        ['year', 'installYear', 'install_year', 'yearInstall', 'year_install', 'year_inst', 'yr', 'ปีที่ติดตั้ง', 'ปีติดตั้ง'],
+        '-'
+      );
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || pipeCode;
       const style = getPipeStyleBySizeId(sizeIdVal, sizeVal);
 
       lines.forEach((positions, lineIdx) => {
         if (Array.isArray(positions) && positions.length >= 2) {
-          pipes.push({ id: `pipe-${rowIdx}-${lineIdx}`, title, sizeIdVal, sizeVal, style, positions, attrs });
+          pipes.push({
+            id: `pipe-${rowIdx}-${lineIdx}`,
+            pipeCode,
+            pipeSizeDisplay,
+            pipeType,
+            pipeClass,
+            installYear,
+            title,
+            sizeIdVal,
+            sizeVal,
+            style,
+            positions,
+            attrs
+          });
         }
       });
     });
@@ -764,11 +831,29 @@ const loadValvesFromGpkg = (url) =>
     values.forEach((row, rowIdx) => {
       const coordsList = parseGeoPackagePoint(geomIdx >= 0 ? row[geomIdx] : null);
       const attrs = extractFeatureAttrs(row, columns, geomIdx);
-      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || attrs.code || attrs.CODE || attrs.id || attrs.ID || `ประตูน้ำ #${rowIdx + 1}`;
+      const valveCode = pickAttrValue(
+        attrs,
+        ['valve_id', 'valveId', 'code', 'id', 'fid', 'name', 'รหัสประตูน้ำ'],
+        `V-${String(rowIdx + 1).padStart(3, '0')}`
+      );
+      const valveSize = pickAttrValue(
+        attrs,
+        ['size', 'sizeId', 'size_id', 'diameter', 'dia', 'valve_size', 'pipesize', 'ขนาด', 'ขนาดประตูน้ำ'],
+        '-'
+      );
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || valveCode;
 
       coordsList.forEach(([lat, lng], ptIdx) => {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-          valves.push({ id: `valve-${rowIdx}-${ptIdx}`, title, lat, lng, attrs });
+          valves.push({
+            id: `valve-${rowIdx}-${ptIdx}`,
+            valveCode,
+            valveSize,
+            title,
+            lat,
+            lng,
+            attrs
+          });
         }
       });
     });
@@ -2217,17 +2302,20 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
+              {/* 🔵 เส้นแนวท่อ: แสดง รหัสท่อ, ขนาดท่อ, ชนิดท่อ, คลาสท่อ, ปีที่ติดตั้ง */}
               {showPipes && pipes.map((pipe) => (
                 <Polyline key={pipe.id} positions={pipe.positions} pathOptions={pipe.style}>
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[190px]">
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-sky-700">{pipe.title}</span>
+                        <span className="font-bold text-sky-700">รายละเอียดเส้นแนวท่อ</span>
                         <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">เส้นแนวท่อ</span>
                       </div>
-                      {Object.entries(pipe.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
-                      ))}
+                      <p className="text-[11px] text-slate-700"><strong>รหัสท่อ:</strong> <span className="font-mono font-bold text-slate-900">{pipe.pipeCode}</span></p>
+                      <p className="text-[11px] text-slate-700"><strong>ขนาดท่อ:</strong> {pipe.pipeSizeDisplay}</p>
+                      <p className="text-[11px] text-slate-700"><strong>ชนิดท่อ:</strong> {pipe.pipeType}</p>
+                      <p className="text-[11px] text-slate-700"><strong>คลาสท่อ:</strong> {pipe.pipeClass}</p>
+                      <p className="text-[11px] text-slate-700"><strong>ปีที่ติดตั้ง:</strong> {pipe.installYear}</p>
                     </div>
                   </Popup>
                 </Polyline>
@@ -2336,23 +2424,24 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                 );
               })}
 
+              {/* 🚰 ประตูน้ำ: แสดง รหัสประตูน้ำ, ขนาดประตูน้ำ, พิกัด */}
               {showValves && valves.map((valve) => (
                 <Marker key={valve.id} position={[valve.lat, valve.lng]} icon={valveIcon}>
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-sky-800">{valve.title}</span>
+                        <span className="font-bold text-sky-800">รายละเอียดประตูน้ำ</span>
                         <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">ประตูน้ำ</span>
                       </div>
-                      {Object.entries(valve.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
-                      ))}
-                      <p className="text-[10px] text-slate-400 font-mono">{valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}</p>
+                      <p className="text-[11px] text-slate-700"><strong>รหัสประตูน้ำ:</strong> <span className="font-mono font-bold text-slate-900">{valve.valveCode}</span></p>
+                      <p className="text-[11px] text-slate-700"><strong>ขนาดประตูน้ำ:</strong> {valve.valveSize}</p>
+                      <p className="text-[11px] text-slate-700"><strong>พิกัด:</strong> <span className="font-mono">{valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}</span></p>
                     </div>
                   </Popup>
                 </Marker>
               ))}
 
+              {/* 🔥 จุดดับเพลิง: แสดง รหัสดับเพลิง, ขนาดดับเพลิง, พิกัด */}
               {showFireHydrants && fireHydrants.map((hydrant) => (
                 <Marker
                   key={hydrant.id}
@@ -2360,16 +2449,14 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
                   icon={fireHydrantIcon}
                 >
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-orange-700">{hydrant.title}</span>
+                        <span className="font-bold text-orange-700">รายละเอียดจุดดับเพลิง</span>
                         <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">จุดดับเพลิง</span>
                       </div>
-                      <p className="text-[11px] text-slate-700"><strong>รหัส:</strong> <span className="font-mono font-bold">{hydrant.hydrantCode}</span></p>
-                      {Object.entries(hydrant.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
-                      ))}
-                      <p className="text-[10px] text-slate-400 font-mono">{hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}</p>
+                      <p className="text-[11px] text-slate-700"><strong>รหัสดับเพลิง:</strong> <span className="font-mono font-bold text-slate-900">{hydrant.hydrantCode}</span></p>
+                      <p className="text-[11px] text-slate-700"><strong>ขนาดดับเพลิง:</strong> {hydrant.hydrantSize}</p>
+                      <p className="text-[11px] text-slate-700"><strong>พิกัด:</strong> <span className="font-mono">{hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}</span></p>
                     </div>
                   </Popup>
                 </Marker>
