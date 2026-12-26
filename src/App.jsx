@@ -112,10 +112,12 @@ export default function App() {
   const [activeWorkerTeam, setActiveWorkerTeam] = useState(localStorage.getItem('pwa_worker_team') || '');
 
   const [currentView, setCurrentView] = useState('dashboard');
+  const [isDashboardMenuOpen, setIsDashboardMenuOpen] = useState(false);
   const [isReportsMenuOpen, setIsReportsMenuOpen] = useState(false);
   const [isFlushMenuOpen, setIsFlushMenuOpen] = useState(false);
   const [isLinksMenuOpen, setIsLinksMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMobileDashboardOpen, setIsMobileDashboardOpen] = useState(true);
   const [isMobileReportsOpen, setIsMobileReportsOpen] = useState(true);
   const [isMobileFlushOpen, setIsMobileFlushOpen] = useState(true);
   const [isMobileLinksOpen, setIsMobileLinksOpen] = useState(true);
@@ -128,6 +130,7 @@ export default function App() {
   const [adminUsers, setAdminUsers] = useState([]);
   const [workerAccounts, setWorkerAccounts] = useState([]);
 
+  const dashboardDropdownRef = useRef(null);
   const reportsDropdownRef = useRef(null);
   const flushDropdownRef = useRef(null);
   const linksDropdownRef = useRef(null);
@@ -182,6 +185,9 @@ export default function App() {
   // ปิด Dropdown เมื่อคลิกด้านนอก
   useEffect(() => {
     const handleClickOutside = (event) => {
+      if (dashboardDropdownRef.current && !dashboardDropdownRef.current.contains(event.target)) {
+        setIsDashboardMenuOpen(false);
+      }
       if (reportsDropdownRef.current && !reportsDropdownRef.current.contains(event.target)) {
         setIsReportsMenuOpen(false);
       }
@@ -198,6 +204,7 @@ export default function App() {
 
   const navigateTo = (view) => {
     setCurrentView(view);
+    setIsDashboardMenuOpen(false);
     setIsReportsMenuOpen(false);
     setIsFlushMenuOpen(false);
     setIsLinksMenuOpen(false);
@@ -359,6 +366,7 @@ export default function App() {
     localStorage.removeItem('pwa_worker_team');
     setCurrentView('dashboard');
     setIsMobileMenuOpen(false);
+    setIsDashboardMenuOpen(false);
     setIsReportsMenuOpen(false);
     setIsFlushMenuOpen(false);
     setIsLinksMenuOpen(false);
@@ -483,6 +491,12 @@ export default function App() {
     );
   }
 
+  // ✅ รายการเมนูศูนย์ควบคุม (รวมจำลองหน้าช่างเป็นเมนูย่อย)
+  const dashboardMenuItems = [
+    { id: 'dashboard', label: 'หน้าหลักศูนย์ควบคุม', icon: LayoutDashboard, desc: 'ติดตามสถานะและจัดการงานซ่อมท่อ' },
+    { id: 'field', label: 'จำลองหน้าช่าง', icon: Smartphone, desc: 'ดูมุมมองและทดสอบการใช้งานของทีมช่าง' }
+  ];
+
   // ✅ รายการเมนูจัดการระบายตะกอน
   const flushMenuItems = [
     { id: 'flush_entry', label: 'ลงข้อมูลระบายตะกอน', icon: PlusCircle, desc: 'บันทึกข้อมูลและรูปภาพการระบายตะกอน' },
@@ -514,9 +528,9 @@ export default function App() {
     }
   ];
 
+  const isDashboardActive = dashboardMenuItems.some(item => item.id === currentView);
   const isFlushActive = flushMenuItems.some(item => item.id === currentView);
   const isReportActive = reportMenuItems.some(item => item.id === currentView);
-  const isFieldActive = currentView === 'field';
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
@@ -547,17 +561,68 @@ export default function App() {
 
             {/* ตรงกลาง: เมนูหลักสำหรับจอใหญ่ (Desktop / Laptop: lg ขึ้นไป) */}
             <nav className="hidden lg:flex items-center gap-1.5 bg-slate-800/70 p-1.5 rounded-2xl border border-slate-700/60">
-              <button
-                onClick={() => navigateTo('dashboard')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
-                  currentView === 'dashboard'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 font-semibold'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
-                }`}
-              >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>ศูนย์ควบคุม</span>
-              </button>
+              {/* 🆕 Dropdown ศูนย์ควบคุม (รวมจำลองหน้าช่างเป็นเมนูย่อย) */}
+              <div className="relative" ref={dashboardDropdownRef}>
+                <button
+                  onClick={() => {
+                    setIsDashboardMenuOpen(!isDashboardMenuOpen);
+                    setIsFlushMenuOpen(false);
+                    setIsReportsMenuOpen(false);
+                    setIsLinksMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
+                    isDashboardActive
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                  }`}
+                >
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span>ศูนย์ควบคุม</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isDashboardMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isDashboardMenuOpen && (
+                  <div className="absolute left-0 mt-2.5 w-72 bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50 p-1.5 animate-in fade-in zoom-in-95 duration-150">
+                    {dashboardMenuItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = currentView === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => navigateTo(item.id)}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-3 cursor-pointer ${
+                            isActive
+                              ? item.id === 'field'
+                                ? 'bg-orange-600 text-white shadow-sm'
+                                : 'bg-blue-600 text-white shadow-sm'
+                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          }`}
+                        >
+                          <div className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : item.id === 'field'
+                                ? 'bg-slate-800 text-orange-400'
+                                : 'bg-slate-800 text-blue-400'
+                          }`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-semibold leading-snug">{item.label}</div>
+                            <div className={`text-[11px] mt-0.5 ${
+                              isActive
+                                ? item.id === 'field'
+                                  ? 'text-orange-100'
+                                  : 'text-blue-100'
+                                : 'text-slate-400'
+                            }`}>{item.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <button
                 onClick={() => navigateTo('repair_cost')}
@@ -577,6 +642,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setIsFlushMenuOpen(!isFlushMenuOpen);
+                    setIsDashboardMenuOpen(false);
                     setIsReportsMenuOpen(false);
                     setIsLinksMenuOpen(false);
                   }}
@@ -625,6 +691,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setIsReportsMenuOpen(!isReportsMenuOpen);
+                    setIsDashboardMenuOpen(false);
                     setIsFlushMenuOpen(false);
                     setIsLinksMenuOpen(false);
                   }}
@@ -673,13 +740,14 @@ export default function App() {
                 <button
                   onClick={() => {
                     setIsLinksMenuOpen(!isLinksMenuOpen);
+                    setIsDashboardMenuOpen(false);
                     setIsFlushMenuOpen(false);
                     setIsReportsMenuOpen(false);
                   }}
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer text-slate-300 hover:text-white hover:bg-slate-700/70"
                 >
                   <Link2 className="w-4 h-4" />
-                  <span>ลิงค์อื่นๆ</span>
+                  <span>ลิงค์ระบบอื่นๆ</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isLinksMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
 
@@ -709,18 +777,6 @@ export default function App() {
                   </div>
                 )}
               </div>
-
-              <button
-                onClick={() => navigateTo('field')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${
-                  isFieldActive
-                    ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30 font-semibold'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
-                }`}
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>จำลองหน้าช่าง</span>
-              </button>
             </nav>
 
             {/* ฝั่งขวา: ปุ่มจัดการ (รีเฟรช / ตั้งค่า / ออกจากระบบ / Hamburger) */}
@@ -765,20 +821,47 @@ export default function App() {
         {/* 📱 เมนูเลื่อนลงสำหรับ มือถือ & iPad (Tablet/Mobile Drawer) */}
         {isMobileMenuOpen && (
           <div className="lg:hidden border-t border-slate-800 bg-slate-900/98 backdrop-blur-xl px-4 py-4 space-y-3 shadow-2xl max-h-[calc(100vh-4rem)] overflow-y-auto">
-            {/* เมนูหลักแบบ Grid 2 คอลัมน์บน iPad / 1 คอลัมน์บนมือถือ */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {/* 🆕 กลุ่มเมนูศูนย์ควบคุม (รวมจำลองหน้าช่างเป็นเมนูย่อย) */}
+            <div className="bg-slate-800/50 border border-slate-700/60 rounded-2xl overflow-hidden">
               <button
-                onClick={() => navigateTo('dashboard')}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
-                  currentView === 'dashboard'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25 font-semibold'
-                    : 'bg-slate-800/70 text-slate-200 hover:bg-slate-800'
-                }`}
+                onClick={() => setIsMobileDashboardOpen(!isMobileDashboardOpen)}
+                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-blue-300 cursor-pointer"
               >
-                <LayoutDashboard className="w-5 h-5 shrink-0" />
-                <span>ศูนย์ควบคุม</span>
+                <div className="flex items-center gap-2.5">
+                  <LayoutDashboard className="w-5 h-5" />
+                  <span>ศูนย์ควบคุม</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 transition-transform ${isMobileDashboardOpen ? 'rotate-180' : ''}`} />
               </button>
 
+              {isMobileDashboardOpen && (
+                <div className="px-2 pb-2 space-y-1">
+                  {dashboardMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = currentView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigateTo(item.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-xs transition cursor-pointer ${
+                          isActive
+                            ? item.id === 'field'
+                              ? 'bg-orange-600 text-white font-semibold shadow-sm'
+                              : 'bg-blue-600 text-white font-semibold shadow-sm'
+                            : 'text-slate-300 hover:bg-slate-700/70 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* เมนูหลัก: ประมาณการซ่อมท่อ */}
+            <div className="grid grid-cols-1 gap-2">
               <button
                 onClick={() => navigateTo('repair_cost')}
                 className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
@@ -789,18 +872,6 @@ export default function App() {
               >
                 <Calculator className="w-5 h-5 shrink-0" />
                 <span>ประมาณการซ่อมท่อ</span>
-              </button>
-
-              <button
-                onClick={() => navigateTo('field')}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer sm:col-span-2 ${
-                  isFieldActive
-                    ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25 font-semibold'
-                    : 'bg-slate-800/70 text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                <Smartphone className="w-5 h-5 shrink-0" />
-                <span>จำลองหน้าช่าง</span>
               </button>
             </div>
 
