@@ -14,13 +14,11 @@ import {
   Eye,
   EyeOff,
   Search,
-  Wrench,
   Save,
   Flame,
   GitBranch,
   Sliders,
-  Camera,
-  Trash2
+  Camera
 } from 'lucide-react';
 
 // 🌐 URL ของ Google Apps Script Web App หลัก
@@ -79,6 +77,18 @@ const CUSTOM_ZONE_OVERRIDES = {
   '6af04d4f8d0faf878827f0ec': 'NO DMA',
   '6af04d4f8d0faf878827f0f0': 'น.ค่ายพระยอดเมืองขวางจ่ายภายนอกค่าย',
   '6af04d4f8d0faf878827f0f1': 'น.ค่ายพระยอดเมืองขวางจ่ายภายในค่าย',
+};
+
+// 🔎 ช่วยดึงค่าจาก attributes โดยไม่สนตัวพิมพ์เล็ก-ใหญ่
+const pickAttrValue = (attrs, candidateKeys, fallback = '-') => {
+  if (!attrs || typeof attrs !== 'object') return fallback;
+  const entries = Object.entries(attrs);
+  for (const key of candidateKeys) {
+    const targetLower = String(key).toLowerCase();
+    const matched = entries.find(([k, v]) => String(k).toLowerCase() === targetLower && v !== null && v !== undefined && String(v).trim() !== '');
+    if (matched) return String(matched[1]).trim();
+  }
+  return fallback;
 };
 
 const toBangkokDateTimeLocalStr = (dateObj) => {
@@ -882,12 +892,50 @@ const loadPipesFromGpkg = (url) =>
       const attrs = extractFeatureAttrs(row, columns, geomIdx);
       const sizeIdVal = attrs.sizeId ?? attrs.sizeID ?? attrs.SIZEID ?? attrs.size_id ?? attrs.SIZE_ID ?? '';
       const sizeVal = sizeIdVal || attrs.size || attrs.SIZE || attrs.diameter || attrs.DIAMETER || attrs.pipesize || attrs.PIPESIZE || attrs.dia || attrs.DIA || '';
-      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || (sizeIdVal ? `แนวท่อ sizeId: ${sizeIdVal}` : sizeVal ? `แนวท่อขนาด ${sizeVal}` : `แนวท่อ #${rowIdx + 1}`);
+      const pipeCode = pickAttrValue(
+        attrs,
+        ['pipe_id', 'pipeId', 'code', 'id', 'fid', 'name', 'รหัสท่อ'],
+        `PIPE-${String(rowIdx + 1).padStart(3, '0')}`
+      );
+      const pipeSizeDisplay = pickAttrValue(
+        attrs,
+        ['size', 'sizeId', 'size_id', 'diameter', 'dia', 'pipesize', 'pipe_size', 'ขนาด', 'ขนาดท่อ'],
+        sizeVal || '-'
+      );
+      const pipeType = pickAttrValue(
+        attrs,
+        ['typeId', 'type_id', 'type', 'pipeType', 'pipe_type', 'material', 'mat', 'ชนิด', 'ชนิดท่อ'],
+        '-'
+      );
+      const pipeClass = pickAttrValue(
+        attrs,
+        ['class', 'classId', 'class_id', 'pipeClass', 'pipe_class', 'คลาส', 'คลาสท่อ'],
+        '-'
+      );
+      const installYear = pickAttrValue(
+        attrs,
+        ['year', 'installYear', 'install_year', 'yearInstall', 'year_install', 'year_inst', 'yr', 'ปีที่ติดตั้ง', 'ปีติดตั้ง'],
+        '-'
+      );
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || pipeCode;
       const style = getPipeStyleBySizeId(sizeIdVal, sizeVal);
 
       lines.forEach((positions, lineIdx) => {
         if (Array.isArray(positions) && positions.length >= 2) {
-          pipes.push({ id: `pipe-${rowIdx}-${lineIdx}`, title, sizeIdVal, sizeVal, style, positions, attrs });
+          pipes.push({
+            id: `pipe-${rowIdx}-${lineIdx}`,
+            pipeCode,
+            pipeSizeDisplay,
+            pipeType,
+            pipeClass,
+            installYear,
+            title,
+            sizeIdVal,
+            sizeVal,
+            style,
+            positions,
+            attrs
+          });
         }
       });
     });
@@ -900,11 +948,29 @@ const loadValvesFromGpkg = (url) =>
     values.forEach((row, rowIdx) => {
       const coordsList = parseGeoPackagePoint(geomIdx >= 0 ? row[geomIdx] : null);
       const attrs = extractFeatureAttrs(row, columns, geomIdx);
-      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || attrs.code || attrs.CODE || attrs.id || attrs.ID || `ประตูน้ำ #${rowIdx + 1}`;
+      const valveCode = pickAttrValue(
+        attrs,
+        ['valve_id', 'valveId', 'code', 'id', 'fid', 'name', 'รหัสประตูน้ำ'],
+        `V-${String(rowIdx + 1).padStart(3, '0')}`
+      );
+      const valveSize = pickAttrValue(
+        attrs,
+        ['size', 'sizeId', 'size_id', 'diameter', 'dia', 'valve_size', 'pipesize', 'ขนาด', 'ขนาดประตูน้ำ'],
+        '-'
+      );
+      const title = attrs.name || attrs.NAME || attrs.label || attrs.LABEL || valveCode;
 
       coordsList.forEach(([lat, lng], ptIdx) => {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-          valves.push({ id: `valve-${rowIdx}-${ptIdx}`, title, lat, lng, attrs });
+          valves.push({
+            id: `valve-${rowIdx}-${ptIdx}`,
+            valveCode,
+            valveSize,
+            title,
+            lat,
+            lng,
+            attrs
+          });
         }
       });
     });
@@ -918,8 +984,9 @@ function HydrantNewFlushForm({ hydrant, onSaveFlushLog }) {
     return !isNaN(attrPressure) && attrPressure > 0 ? String(attrPressure) : '1.00';
   }, [hydrant]);
 
+  // กำหนดค่าเริ่มต้นวันเวลาเปิดและปิดระบายตะกอนให้เป็นวันเวลาเดียวกัน
   const defaultStartTime = useMemo(() => toBangkokDateTimeLocalStr(new Date()), []);
-  const defaultEndTime = useMemo(() => toBangkokDateTimeLocalStr(new Date(Date.now() + 10 * 60 * 1000)), []);
+  const defaultEndTime = defaultStartTime;
 
   const coordText = `${Number(hydrant.lat || 0).toFixed(6)}, ${Number(hydrant.lng || 0).toFixed(6)}`;
 
@@ -941,7 +1008,7 @@ function HydrantNewFlushForm({ hydrant, onSaveFlushLog }) {
     });
   }, [flushStartTimeInput, flushEndTimeInput, pressureInput, orificeDiaMm]);
 
-  const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0.000';
+  const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : '0';
 
   const handlePhotoChange = async (stageKey, e) => {
     e.stopPropagation();
@@ -1076,7 +1143,7 @@ function HydrantNewFlushForm({ hydrant, onSaveFlushLog }) {
         <div className="flex items-center justify-between text-[11px]">
           <label className="font-bold text-slate-600">6. ปริมาณน้ำระบายตะกอน (ลบ.ม.)</label>
           <span className="text-[10px] font-bold text-blue-600">
-            {calcResult.isValid ? `${calcResult.durationMinutes.toFixed(1)} นาที` : 'ตรวจสอบเวลา'}
+            {calcResult.isValid ? `${calcResult.durationMinutes.toFixed(1)} นาที` : '0 นาที'}
           </span>
         </div>
         <input
@@ -1132,294 +1199,6 @@ function HydrantNewFlushForm({ hydrant, onSaveFlushLog }) {
   );
 }
 
-// 🔥 ส่วนที่ 2: ป๊อบอัป (Modal) สำหรับข้อมูลที่มีในตาราง HydrantFlushLogs (แสดงรูปก่อน/ระหว่าง/หลังทำ + แก้ไขหรือลบได้)
-function HydrantFlushRecordModal({ hydrant, existingLog, onSaveFlushLog, onDeleteFlushLog, onClose }) {
-  const defaultStartTime = useMemo(() => toBangkokDateTimeLocalStr(new Date()), []);
-  const defaultEndTime = useMemo(() => toBangkokDateTimeLocalStr(new Date(Date.now() + 10 * 60 * 1000)), []);
-
-  const coordText = existingLog?.coordinates || `${Number(hydrant.lat || 0).toFixed(6)}, ${Number(hydrant.lng || 0).toFixed(6)}`;
-
-  const [pressureInput, setPressureInput] = useState(existingLog?.pressure ?? '1.00');
-  const [orificeDiaMm, setOrificeDiaMm] = useState(existingLog?.orificeDiameterMm ?? '100');
-  const [flushStartTimeInput, setFlushStartTimeInput] = useState(existingLog?.flushStartTime || defaultStartTime);
-  const [flushEndTimeInput, setFlushEndTimeInput] = useState(existingLog?.flushEndTime || defaultEndTime);
-  const [photos, setPhotos] = useState({
-    before: normalizePhotoObj(existingLog?.photos?.before),
-    during: normalizePhotoObj(existingLog?.photos?.during),
-    after: normalizePhotoObj(existingLog?.photos?.after)
-  });
-  const [deletedPhotos, setDeletedPhotos] = useState({ before: null, during: null, after: null });
-  const [statusMessage, setStatusMessage] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-
-  useEffect(() => {
-    setPressureInput(existingLog?.pressure ?? '1.00');
-    setOrificeDiaMm(existingLog?.orificeDiameterMm ?? '100');
-    setFlushStartTimeInput(existingLog?.flushStartTime || defaultStartTime);
-    setFlushEndTimeInput(existingLog?.flushEndTime || defaultEndTime);
-    setPhotos({
-      before: normalizePhotoObj(existingLog?.photos?.before),
-      during: normalizePhotoObj(existingLog?.photos?.during),
-      after: normalizePhotoObj(existingLog?.photos?.after)
-    });
-    setDeletedPhotos({ before: null, during: null, after: null });
-    setStatusMessage('');
-  }, [existingLog, hydrant, defaultStartTime, defaultEndTime]);
-
-  const calcResult = useMemo(() => {
-    return calculateFlushVolumeM3({
-      startTimeStr: flushStartTimeInput,
-      endTimeStr: flushEndTimeInput,
-      pressureBar: pressureInput,
-      orificeDiameterMm: orificeDiaMm,
-      dischargeCoeff: 0.62
-    });
-  }, [flushStartTimeInput, flushEndTimeInput, pressureInput, orificeDiaMm]);
-
-  const autoFlushVolumeText = calcResult.isValid ? calcResult.volumeM3.toFixed(3) : (existingLog?.flushVolume || '0.000');
-
-  const handlePhotoChange = async (stageKey, e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const compressedDataUrl = await compressImageFileToDataUrl(file, 1280, 0.75);
-      setPhotos((prev) => {
-        const oldPhoto = prev[stageKey];
-        if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
-          setDeletedPhotos((delPrev) => ({ ...delPrev, [stageKey]: oldPhoto.originalUrl }));
-        }
-        return {
-          ...prev,
-          [stageKey]: { name: file.name, dataUrl: compressedDataUrl, isExisting: false }
-        };
-      });
-      setStatusMessage('');
-    } catch (err) {
-      console.error('Error replacing flush photo:', err);
-    }
-  };
-
-  const handleRemovePhoto = (stageKey) => {
-    setPhotos((prev) => {
-      const oldPhoto = prev[stageKey];
-      if (oldPhoto?.isExisting && oldPhoto?.originalUrl) {
-        setDeletedPhotos((delPrev) => ({ ...delPrev, [stageKey]: oldPhoto.originalUrl }));
-      }
-      return { ...prev, [stageKey]: null };
-    });
-    setStatusMessage('');
-  };
-
-  const handleSaveEdit = async () => {
-    setIsSaving(true);
-    setStatusMessage('');
-    try {
-      const record = {
-        flushId: existingLog?.flushId || '',
-        hydrantId: existingLog?.hydrantId || hydrant.id,
-        hydrantCode: hydrant.hydrantCode,
-        dmaZone: existingLog?.dmaZone || '',
-        coordinates: coordText,
-        lat: Number(hydrant.lat || existingLog?.lat || 0),
-        lng: Number(hydrant.lng || existingLog?.lng || 0),
-        pressure: pressureInput,
-        orificeDiameterMm: orificeDiaMm,
-        dischargeCoeff: 0.62,
-        flushStartTime: flushStartTimeInput,
-        flushTime: flushStartTimeInput,
-        flushEndTime: flushEndTimeInput,
-        durationMinutes: calcResult.isValid ? Number(calcResult.durationMinutes.toFixed(2)) : 0,
-        flowRateM3PerHr: calcResult.isValid ? Number(calcResult.flowRateM3PerHr.toFixed(3)) : 0,
-        flushVolume: autoFlushVolumeText,
-        photos,
-        deletedPhotos,
-        updatedAt: new Date().toISOString()
-      };
-      await onSaveFlushLog(record);
-      setDeletedPhotos({ before: null, during: null, after: null });
-      setStatusMessage('บันทึกการแก้ไขข้อมูลและรูปภาพเรียบร้อยแล้ว');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDeleteRecord = async () => {
-    if (!window.confirm(`ยืนยันการลบข้อมูลการระบายตะกอนของรหัสดับเพลิง ${hydrant.hydrantCode} ใช่หรือไม่?`)) {
-      return;
-    }
-    setIsDeleting(true);
-    try {
-      await onDeleteFlushLog(existingLog, hydrant);
-      onClose();
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-[2000] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-3xl shadow-2xl border border-slate-200 p-5 max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-4 text-xs text-slate-800"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Flame className="w-4 h-4 text-orange-600" />
-              ข้อมูลการระบายตะกอนในฐานข้อมูล — {hydrant.hydrantCode}
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              FlushID: <span className="font-mono font-bold text-orange-700">{existingLog?.flushId || '-'}</span> • พิกัด: <span className="font-mono">{coordText}</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">แรงดัน (บาร์)</label>
-            <input
-              type="number"
-              step="0.01"
-              value={pressureInput}
-              onChange={(e) => setPressureInput(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 font-semibold"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">ขนาดปากจ่าย (มม.)</label>
-            <input
-              type="number"
-              step="1"
-              value={orificeDiaMm}
-              onChange={(e) => setOrificeDiaMm(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 font-semibold"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">เวลาเปิดระบายตะกอน</label>
-            <input
-              type="datetime-local"
-              value={flushStartTimeInput}
-              onChange={(e) => setFlushStartTimeInput(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 font-semibold"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">วันเวลาปิดระบายตะกอน</label>
-            <input
-              type="datetime-local"
-              value={flushEndTimeInput}
-              onChange={(e) => setFlushEndTimeInput(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 font-semibold"
-            />
-          </div>
-        </div>
-
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl px-3.5 py-2 flex items-center justify-between">
-          <span className="font-bold text-blue-900">ปริมาณน้ำที่ระบายตะกอน (ลบ.ม.)</span>
-          <span className="font-mono font-extrabold text-sm text-blue-700">{autoFlushVolumeText} ลบ.ม.</span>
-        </div>
-
-        {/* 🖼️ รูปภาพ 3 ช่วง: ก่อนทำ / ระหว่างทำ / หลังทำ */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {[
-            { key: 'before', label: 'ก่อนทำ' },
-            { key: 'during', label: 'ระหว่างทำ' },
-            { key: 'after', label: 'หลังทำ' }
-          ].map((stage) => {
-            const currentPhoto = photos[stage.key];
-            return (
-              <div key={stage.key} className="bg-slate-50 border border-slate-200 rounded-2xl p-2.5 space-y-2 flex flex-col justify-between">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-700 text-[11px]">{stage.label}</span>
-                    {currentPhoto && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePhoto(stage.key)}
-                        className="text-[10px] font-bold text-rose-600 hover:text-rose-700 inline-flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" /> ลบ
-                      </button>
-                    )}
-                  </div>
-                  {currentPhoto?.dataUrl ? (
-                    <a href={currentPhoto.originalUrl || currentPhoto.dataUrl} target="_blank" rel="noreferrer">
-                      <img
-                        src={currentPhoto.dataUrl}
-                        alt={stage.label}
-                        className="w-full h-28 object-cover rounded-xl border border-slate-200 bg-white hover:opacity-90"
-                      />
-                    </a>
-                  ) : (
-                    <div className="w-full h-28 rounded-xl border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400">
-                      ไม่มีรูปภาพ
-                    </div>
-                  )}
-                </div>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handlePhotoChange(stage.key, e)}
-                  className="block w-full text-[10px] text-slate-600 file:mr-1 file:py-1 file:px-2 file:rounded-lg file:border-0 file:font-bold file:bg-orange-50 file:text-orange-700 cursor-pointer"
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        {statusMessage && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold rounded-xl px-3 py-2">
-            {statusMessage}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
-          <button
-            type="button"
-            onClick={handleDeleteRecord}
-            disabled={isDeleting || isSaving}
-            className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <Trash2 className="w-4 h-4" />
-            {isDeleting ? 'กำลังลบ...' : 'ลบข้อมูล'}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl font-bold cursor-pointer"
-            >
-              ปิด
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveEdit}
-              disabled={isSaving || isDeleting}
-              className="bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <Save className="w-4 h-4" />
-              {isSaving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function HydrantFlushForm({ onClose }) {
   const [dmaZones, setDmaZones] = useState([]);
   const [loadingDma, setLoadingDma] = useState(false);
@@ -1434,7 +1213,6 @@ export default function HydrantFlushForm({ onClose }) {
 
   const [hydrantSearchCode, setHydrantSearchCode] = useState('');
   const [hydrantSearchMessage, setHydrantSearchMessage] = useState('');
-  const [existingRecordModal, setExistingRecordModal] = useState(null);
   const [newRecordModalHydrant, setNewRecordModalHydrant] = useState(null);
 
   const [pipes, setPipes] = useState([]);
@@ -1516,34 +1294,7 @@ export default function HydrantFlushForm({ onClose }) {
     }
   }, [dmaZones]);
 
-  const handleDeleteHydrantFlushLog = useCallback(async (existingLog, hydrant) => {
-    const codeUpper = String(existingLog?.hydrantCode || hydrant?.hydrantCode || '').trim().toUpperCase();
-    const idKey = existingLog?.hydrantId || hydrant?.id;
-
-    setHydrantFlushLogs((prev) => {
-      const next = { ...prev };
-      if (idKey) delete next[idKey];
-      if (codeUpper) delete next[codeUpper];
-      return next;
-    });
-
-    try {
-      await fetch(WEB_APP_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'deleteHydrantFlush',
-          flushId: existingLog?.flushId || '',
-          hydrantCode: codeUpper,
-          HydrantCode: codeUpper
-        })
-      });
-    } catch (err) {
-      console.error('Error deleting hydrant flush log:', err);
-    }
-  }, []);
-
+  // 🔍 ค้นหารหัสดับเพลิงจากจุดดับเพลิงบนแผนที่ (.gpkg) เท่านั้น ไม่ค้นหาจาก Google Sheets
   const inspectHydrantByCodeOrObj = useCallback(async (rawCode, presetHydrant = null) => {
     const q = String(rawCode || '').trim().toUpperCase();
     if (!q && !presetHydrant) {
@@ -1551,56 +1302,30 @@ export default function HydrantFlushForm({ onClose }) {
       return;
     }
 
-    let currentLogs = hydrantFlushLogs;
-    let matchedLog = findFlushLogByHydrantCode(q, currentLogs);
-
-    if (!matchedLog) {
-      try {
-        const freshLogs = await fetchHydrantFlushLogsFromSheet();
-        currentLogs = { ...currentLogs, ...freshLogs };
-        setHydrantFlushLogs(currentLogs);
-        matchedLog = findFlushLogByHydrantCode(q, currentLogs);
-      } catch (err) {
-        console.error('Error refreshing HydrantFlushLogs:', err);
-      }
-    }
-
-    let matchedHydrant = presetHydrant || fireHydrants.find(
-      (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
-    );
-
-    if (!matchedHydrant && !hasLoadedHydrantsRef.current) {
+    let sourceHydrants = fireHydrants;
+    if (sourceHydrants.length === 0 && !hasLoadedHydrantsRef.current) {
       try {
         const loaded = await loadFireHydrantsFromGpkg(FIREHYDRANT_GPKG_URL);
         setFireHydrants(loaded);
         hasLoadedHydrantsRef.current = true;
-        matchedHydrant = loaded.find(
-          (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
-        );
+        sourceHydrants = loaded;
       } catch (err) {
         console.error('Error loading hydrants:', err);
       }
     }
 
-    const targetHydrant = matchedHydrant || {
-      id: matchedLog?.hydrantId || `hydrant-${q}`,
-      hydrantCode: matchedLog?.hydrantCode || q,
-      title: matchedLog?.hydrantCode || q,
-      lat: matchedLog?.lat || 0,
-      lng: matchedLog?.lng || 0,
-      attrs: {}
-    };
+    const matchedHydrant = presetHydrant || sourceHydrants.find(
+      (h) => String(h.hydrantCode || '').trim().toUpperCase() === q
+    );
 
-    if (matchedLog) {
-      setNewRecordModalHydrant(null);
-      setExistingRecordModal({ hydrant: targetHydrant, log: matchedLog });
-      setHydrantSearchMessage(`พบข้อมูล HydrantCode "${targetHydrant.hydrantCode}" ในฐานข้อมูล`);
+    if (matchedHydrant) {
+      setNewRecordModalHydrant(matchedHydrant);
+      setHydrantSearchMessage(`พบจุดดับเพลิง "${matchedHydrant.hydrantCode}" บนแผนที่ — พร้อมบันทึกข้อมูลระบายตะกอน`);
     } else {
-      setExistingRecordModal(null);
-      setNewRecordModalHydrant(targetHydrant);
-      setHydrantSearchMessage(`ไม่พบข้อมูลในฐานข้อมูลสำหรับ "${targetHydrant.hydrantCode}" — แสดงฟอร์มรอการบันทึกใหม่`);
+      setNewRecordModalHydrant(null);
+      setHydrantSearchMessage(`ไม่พบรหัสดับเพลิง "${q}" บนแผนที่`);
     }
-  }, [fireHydrants, findFlushLogByHydrantCode, hydrantFlushLogs]);
+  }, [fireHydrants]);
 
   useEffect(() => {
     const fontHref = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap';
@@ -1621,7 +1346,7 @@ export default function HydrantFlushForm({ onClose }) {
       setVisibleFloatingZones((prev) => {
         const next = {};
         zones.forEach((z) => {
-          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : true;
+          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : false;
         });
         return next;
       });
@@ -1699,12 +1424,12 @@ export default function HydrantFlushForm({ onClose }) {
     if (showValves && !hasLoadedValvesRef.current) fetchValves();
   }, [showValves]);
 
-  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] !== false;
+  const isZoneFloatingVisible = (zoneId) => visibleFloatingZones[zoneId] === true;
 
   const toggleZoneFloating = (zoneId) => {
     setVisibleFloatingZones((prev) => ({
       ...prev,
-      [zoneId]: !(prev[zoneId] !== false)
+      [zoneId]: !(prev[zoneId] === true)
     }));
   };
 
@@ -1771,7 +1496,7 @@ export default function HydrantFlushForm({ onClose }) {
           </h2>
           <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5 font-medium flex-wrap">
             <MapPin className="w-3.5 h-3.5 text-cyan-500" />
-            เลือกจุดดับเพลิงบนแผนที่หรือค้นหาจากรหัส HydrantCode เพื่อบันทึก แก้ไข หรือลบข้อมูลระบายตะกอน
+            เลือกจุดดับเพลิงบนแผนที่หรือค้นหาจากรหัส HydrantCode เพื่อบันทึกข้อมูลระบายตะกอนใหม่
             {loadingDma && <span>• กำลังโหลดขอบเขต DMA...</span>}
             {!loadingDma && dmaZones.length > 0 && <span>• ขอบเขต DMA ({dmaZones.length} พื้นที่)</span>}
             {dmaError && <span className="text-rose-600">• {dmaError}</span>}
@@ -1889,12 +1614,12 @@ export default function HydrantFlushForm({ onClose }) {
           </div>
         </div>
 
-        {/* 🔍 ค้นหาหรือตรวจสอบ HydrantCode */}
+        {/* 🔍 ค้นหารหัสดับเพลิงบนแผนที่ (HydrantCode) */}
         {showFireHydrants && (
           <div className="bg-orange-50/70 border border-orange-200/80 px-3 py-2 rounded-2xl flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
               <Flame className="w-4 h-4 text-orange-600 shrink-0" />
-              <span className="text-xs font-bold text-orange-800">ตรวจสอบรหัสดับเพลิง (HydrantCode):</span>
+              <span className="text-xs font-bold text-orange-800">ค้นหารหัสดับเพลิงบนแผนที่ (HydrantCode):</span>
               <input
                 type="text"
                 value={hydrantSearchCode}
@@ -1909,7 +1634,7 @@ export default function HydrantFlushForm({ onClose }) {
                 className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition"
               >
                 <Search className="w-3.5 h-3.5" />
-                ตรวจสอบ / จัดการ
+                ค้นหา
               </button>
               {(hydrantSearchCode || hydrantSearchMessage) && (
                 <button
@@ -1917,7 +1642,6 @@ export default function HydrantFlushForm({ onClose }) {
                   onClick={() => {
                     setHydrantSearchCode('');
                     setHydrantSearchMessage('');
-                    setExistingRecordModal(null);
                     setNewRecordModalHydrant(null);
                   }}
                   className="text-xs text-slate-500 hover:text-slate-700 font-bold px-2 py-1 cursor-pointer"
@@ -1995,34 +1719,37 @@ export default function HydrantFlushForm({ onClose }) {
                 );
               })}
 
+              {/* 🔵 เส้นแนวท่อ: แสดง รหัสท่อ, ขนาดท่อ, ชนิดท่อ, คลาสท่อ, ปีที่ติดตั้ง */}
               {showPipes && pipes.map((pipe) => (
                 <Polyline key={pipe.id} positions={pipe.positions} pathOptions={pipe.style}>
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[190px]">
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-sky-700">{pipe.title}</span>
+                        <span className="font-bold text-sky-700">รายละเอียดเส้นแนวท่อ</span>
                         <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">เส้นแนวท่อ</span>
                       </div>
-                      {Object.entries(pipe.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
-                      ))}
+                      <p className="text-[11px] text-slate-700"><strong>รหัสท่อ:</strong> <span className="font-mono font-bold text-slate-900">{pipe.pipeCode}</span></p>
+                      <p className="text-[11px] text-slate-700"><strong>ขนาดท่อ:</strong> {pipe.pipeSizeDisplay}</p>
+                      <p className="text-[11px] text-slate-700"><strong>ชนิดท่อ:</strong> {pipe.pipeType}</p>
+                      <p className="text-[11px] text-slate-700"><strong>คลาสท่อ:</strong> {pipe.pipeClass}</p>
+                      <p className="text-[11px] text-slate-700"><strong>ปีที่ติดตั้ง:</strong> {pipe.installYear}</p>
                     </div>
                   </Popup>
                 </Polyline>
               ))}
 
+              {/* 🚰 ประตูน้ำ: แสดง รหัสประตูน้ำ, ขนาดประตูน้ำ, พิกัด */}
               {showValves && valves.map((valve) => (
                 <Marker key={valve.id} position={[valve.lat, valve.lng]} icon={valveIcon}>
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[180px]">
+                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
-                        <span className="font-bold text-sky-800">{valve.title}</span>
+                        <span className="font-bold text-sky-800">รายละเอียดประตูน้ำ</span>
                         <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">ประตูน้ำ</span>
                       </div>
-                      {Object.entries(valve.attrs || {}).slice(0, 6).map(([k, v]) => (
-                        <p key={k} className="text-[11px] text-slate-600"><strong>{k}:</strong> {v}</p>
-                      ))}
-                      <p className="text-[10px] text-slate-400 font-mono">{valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}</p>
+                      <p className="text-[11px] text-slate-700"><strong>รหัสประตูน้ำ:</strong> <span className="font-mono font-bold text-slate-900">{valve.valveCode}</span></p>
+                      <p className="text-[11px] text-slate-700"><strong>ขนาดประตูน้ำ:</strong> {valve.valveSize}</p>
+                      <p className="text-[11px] text-slate-700"><strong>พิกัด:</strong> <span className="font-mono">{valve.lat.toFixed(6)}, {valve.lng.toFixed(6)}</span></p>
                     </div>
                   </Popup>
                 </Marker>
@@ -2059,10 +1786,10 @@ export default function HydrantFlushForm({ onClose }) {
                             <p><strong>แรงดัน:</strong> {existingLog.pressure || '-'} บาร์ • <strong>ปากจ่าย:</strong> {existingLog.orificeDiameterMm || '100'} มม.</p>
                             <p><strong>เวลาเปิด:</strong> {existingLog.flushStartTime ? formatThaiDateTime(existingLog.flushStartTime) : '-'}</p>
                             <p><strong>เวลาปิด:</strong> {existingLog.flushEndTime ? formatThaiDateTime(existingLog.flushEndTime) : '-'}</p>
-                            <p><strong>ปริมาณน้ำ:</strong> <span className="font-bold text-blue-700">{existingLog.flushVolume || '0.000'} ลบ.ม.</span></p>
+                            <p><strong>ปริมาณน้ำ:</strong> <span className="font-bold text-blue-700">{existingLog.flushVolume || '0'} ลบ.ม.</span></p>
                           </div>
 
-                          {/* แสดงรูปภาพ ก่อนทำ / ระหว่างทำ / หลังทำ */}
+                          {/* แสดงรูปภาพ ก่อนทำ / ระหว่างทำ / หลังทำ (แบบดูอย่างเดียว) */}
                           <div className="grid grid-cols-3 gap-1.5">
                             {[
                               { key: 'before', label: 'ก่อนทำ' },
@@ -2089,33 +1816,6 @@ export default function HydrantFlushForm({ onClose }) {
                                 </div>
                               );
                             })}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-1.5 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNewRecordModalHydrant(null);
-                                setExistingRecordModal({ hydrant, log: existingLog });
-                              }}
-                              className="bg-orange-600 hover:bg-orange-700 text-white py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <Wrench className="w-3.5 h-3.5" />
-                              แก้ไขข้อมูล
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!window.confirm(`ยืนยันการลบข้อมูลการระบายตะกอนของรหัสดับเพลิง ${hydrant.hydrantCode} ใช่หรือไม่?`)) {
-                                  return;
-                                }
-                                await handleDeleteHydrantFlushLog(existingLog, hydrant);
-                              }}
-                              className="bg-rose-600 hover:bg-rose-700 text-white py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              ลบข้อมูล
-                            </button>
                           </div>
                         </div>
                       ) : (
@@ -2239,18 +1939,7 @@ export default function HydrantFlushForm({ onClose }) {
         </div>
       </div>
 
-      {/* 🪟 ป๊อบอัป (Modal) กรณีพบข้อมูลในตาราง HydrantFlushLogs ตาม HydrantCode -> แสดงรูปก่อน/ระหว่าง/หลังทำ + แก้ไขหรือลบได้ */}
-      {existingRecordModal && (
-        <HydrantFlushRecordModal
-          hydrant={existingRecordModal.hydrant}
-          existingLog={existingRecordModal.log}
-          onSaveFlushLog={handleSaveHydrantFlushLog}
-          onDeleteFlushLog={handleDeleteHydrantFlushLog}
-          onClose={() => setExistingRecordModal(null)}
-        />
-      )}
-
-      {/* 🪟 ป๊อบอัป (Modal) กรณีค้นหา HydrantCode แล้วไม่พบในตาราง -> แสดงฟอร์มรอการบันทึกใหม่ */}
+      {/* 🪟 ป๊อบอัป (Modal) กรณีค้นหารหัสดับเพลิงบนแผนที่เจอ -> แสดงฟอร์มรอการบันทึกข้อมูลระบายตะกอน */}
       {newRecordModalHydrant && (
         <div
           className="fixed inset-0 z-[2000] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
@@ -2262,7 +1951,7 @@ export default function HydrantFlushForm({ onClose }) {
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="text-xs font-bold text-slate-700">
-                ไม่พบประวัติในฐานข้อมูล — รอการบันทึกใหม่
+                พบจุดดับเพลิง "{newRecordModalHydrant.hydrantCode}" — รอการบันทึกข้อมูลระบายตะกอน
               </span>
               <button
                 type="button"
