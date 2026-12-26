@@ -26,9 +26,19 @@ export default function AdminManagementModal({
   onAddWorkerAccount,
   onEditWorkerAccount,
   onDeleteWorkerAccount,
-  webAppUrl
+  webAppUrl,
+  currentUser // ✅ เพิ่ม prop รับข้อมูลผู้ใช้งานที่ล็อกอินอยู่
 }) {
   const [activeTab, setActiveTab] = useState('admins');
+
+  // ✅ ตรวจสอบสิทธิ์ Super Admin (user: mai และ password: 12348)
+  const loggedInUsername = currentUser?.username !== undefined && currentUser?.username !== null 
+    ? String(currentUser.username).trim() 
+    : '';
+  const loggedInPassword = currentUser?.password !== undefined && currentUser?.password !== null 
+    ? String(currentUser.password).replace(/^'/, '').trim() 
+    : '';
+  const isSuperAdmin = loggedInUsername === 'mai' && loggedInPassword === '12348';
 
   // Search States
   const [adminSearchQuery, setAdminSearchQuery] = useState('');
@@ -51,7 +61,7 @@ export default function AdminManagementModal({
   const [workerPasswordInput, setWorkerPasswordInput] = useState('');
   const [editingWorkerUsername, setEditingWorkerUsername] = useState(null);
 
-  // Form State: Document Signers[cite: 1]
+  // Form State: Document Signers
   const [signersData, setSignersData] = useState({
     committeeCheck: [],
     committeeReceive: [],
@@ -91,6 +101,13 @@ export default function AdminManagementModal({
     e.preventDefault();
     if (!adminUsernameInput.trim() || !adminNameInput.trim() || !adminPasswordInput.trim()) return;
 
+    // ✅ ป้องกันไม่ให้แอดมินทั่วไปเพิ่มหรือแก้ไขข้อมูลคนอื่น
+    if (!isSuperAdmin) {
+      if (!editingAdminUsername || String(editingAdminUsername).trim() !== loggedInUsername) {
+        return;
+      }
+    }
+
     const trimmedPhone = adminPhoneInput.trim();
     const trimmedPassword = adminPasswordInput.trim();
 
@@ -112,6 +129,10 @@ export default function AdminManagementModal({
   };
 
   const handleEditAdminClick = (admin) => {
+    // ✅ ป้องกันไม่ให้แอดมินทั่วไปกดแก้ไขข้อมูลคนอื่น
+    const targetUsername = admin?.username !== undefined && admin?.username !== null ? String(admin.username).trim() : '';
+    if (!isSuperAdmin && targetUsername !== loggedInUsername) return;
+
     setEditingAdminUsername(String(admin.username));
     setAdminUsernameInput(admin.username !== undefined && admin.username !== null ? String(admin.username) : '');
     setAdminNameInput(admin.name || '');
@@ -130,6 +151,7 @@ export default function AdminManagementModal({
   };
 
   const handleDeleteAdminClick = (admin) => {
+    if (!isSuperAdmin) return; // ✅ เฉพาะ Super Admin เท่านั้นที่ลบได้
     const targetUsername = admin?.username !== undefined && admin?.username !== null ? String(admin.username).trim() : '';
     const targetName = admin?.name ? String(admin.name).trim() : targetUsername;
     if (!onDeleteAdmin || !targetUsername) return;
@@ -257,7 +279,12 @@ export default function AdminManagementModal({
   };
 
   // Filtered Lists for Search
-  const filteredAdmins = adminUsers.filter(a => {
+  // ✅ กรองรายชื่อแอดมินตามสิทธิ์: ถ้าไม่ใช่ mai / 12348 จะเห็นเฉพาะข้อมูลตัวเอง
+  const visibleAdminUsers = isSuperAdmin
+    ? adminUsers
+    : adminUsers.filter(a => String(a.username || '').trim() === loggedInUsername);
+
+  const filteredAdmins = visibleAdminUsers.filter(a => {
     const q = adminSearchQuery.toLowerCase();
     return (
       (a.name && String(a.name).toLowerCase().includes(q)) ||
@@ -345,107 +372,114 @@ export default function AdminManagementModal({
           {/* TAB 1: Admins */}
           {activeTab === 'admins' && (
             <div className="space-y-5">
-              <form onSubmit={handleSaveAdmin} className="bg-indigo-50/60 border border-indigo-100 p-4 rounded-2xl space-y-3">
-                <p className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
-                  <KeyRound className="w-4 h-4 text-indigo-600" />
-                  {editingAdminUsername ? 'แก้ไขบัญชีแอดมิน' : 'เพิ่มบัญชีผู้ดูแลระบบ (Admin) ใหม่'}
-                </p>
+              {/* ✅ แสดงฟอร์มเพิ่ม/แก้ไขเฉพาะ Super Admin หรือตอนที่แอดมินทั่วไปกดแก้ไขข้อมูลตัวเอง */}
+              {(isSuperAdmin || editingAdminUsername) && (
+                <form onSubmit={handleSaveAdmin} className="bg-indigo-50/60 border border-indigo-100 p-4 rounded-2xl space-y-3">
+                  <p className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-indigo-600" />
+                    {editingAdminUsername ? 'แก้ไขบัญชีแอดมิน' : 'เพิ่มบัญชีผู้ดูแลระบบ (Admin) ใหม่'}
+                  </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Username *</label>
-                    <input
-                      type="text"
-                      disabled={!!editingAdminUsername}
-                      value={adminUsernameInput}
-                      onChange={(e) => setAdminUsernameInput(e.target.value)}
-                      placeholder="เช่น admin1"
-                      required
-                      className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium disabled:bg-slate-100"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Username *</label>
+                      <input
+                        type="text"
+                        disabled={!!editingAdminUsername}
+                        value={adminUsernameInput}
+                        onChange={(e) => setAdminUsernameInput(e.target.value)}
+                        placeholder="เช่น admin1"
+                        required
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">ชื่อ-สกุล *</label>
+                      <input
+                        type="text"
+                        value={adminNameInput}
+                        onChange={(e) => setAdminNameInput(e.target.value)}
+                        placeholder="เช่น สมชาย ใจดี"
+                        required
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">ตำแหน่ง</label>
+                      <input
+                        type="text"
+                        value={adminPositionInput}
+                        onChange={(e) => setAdminPositionInput(e.target.value)}
+                        placeholder="เช่น หัวหน้างาน"
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">เบอร์โทร</label>
+                      <input
+                        type="text"
+                        value={adminPhoneInput}
+                        onChange={(e) => setAdminPhoneInput(e.target.value)}
+                        placeholder="เช่น 0812345678"
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Password *</label>
+                      <input
+                        type="text"
+                        value={adminPasswordInput}
+                        onChange={(e) => setAdminPasswordInput(e.target.value)}
+                        placeholder="เช่น 1234"
+                        required
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-mono font-bold"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">ชื่อ-สกุล *</label>
-                    <input
-                      type="text"
-                      value={adminNameInput}
-                      onChange={(e) => setAdminNameInput(e.target.value)}
-                      placeholder="เช่น สมชาย ใจดี"
-                      required
-                      className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">ตำแหน่ง</label>
-                    <input
-                      type="text"
-                      value={adminPositionInput}
-                      onChange={(e) => setAdminPositionInput(e.target.value)}
-                      placeholder="เช่น หัวหน้างาน"
-                      className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">เบอร์โทร</label>
-                    <input
-                      type="text"
-                      value={adminPhoneInput}
-                      onChange={(e) => setAdminPhoneInput(e.target.value)}
-                      placeholder="เช่น 0812345678"
-                      className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-medium"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Password *</label>
-                    <input
-                      type="text"
-                      value={adminPasswordInput}
-                      onChange={(e) => setAdminPasswordInput(e.target.value)}
-                      placeholder="เช่น 1234"
-                      required
-                      className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 font-mono font-bold"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  {editingAdminUsername && (
-                    <button
-                      type="button"
-                      onClick={resetAdminForm}
-                      className="bg-slate-200 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
-                    >
-                      ยกเลิก
+                  <div className="flex justify-end gap-2 pt-1">
+                    {editingAdminUsername && (
+                      <button
+                        type="button"
+                        onClick={resetAdminForm}
+                        className="bg-slate-200 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+                      >
+                        ยกเลิก
+                      </button>
+                    )}
+                    <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-1.5 rounded-xl shadow-xs cursor-pointer">
+                      {editingAdminUsername ? 'บันทึกแก้ไข' : '+ เพิ่มแอดมิน'}
                     </button>
-                  )}
-                  <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-1.5 rounded-xl shadow-xs cursor-pointer">
-                    {editingAdminUsername ? 'บันทึกแก้ไข' : '+ เพิ่มแอดมิน'}
-                  </button>
-                </div>
-              </form>
+                  </div>
+                </form>
+              )}
 
-              {/* Search Bar for Admins */}
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
-                <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={adminSearchQuery}
-                  onChange={(e) => setAdminSearchQuery(e.target.value)}
-                  placeholder="ค้นหาชื่อ, Username, ตำแหน่ง หรือเบอร์โทรแอดมิน..."
-                  className="w-full bg-transparent text-xs outline-none text-slate-700"
-                />
-                {adminSearchQuery && (
-                  <button onClick={() => setAdminSearchQuery('')} className="text-slate-400 hover:text-slate-600 text-xs">ล้าง</button>
-                )}
-              </div>
+              {/* Search Bar for Admins (แสดงเฉพาะ Super Admin) */}
+              {isSuperAdmin && (
+                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
+                  <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={adminSearchQuery}
+                    onChange={(e) => setAdminSearchQuery(e.target.value)}
+                    placeholder="ค้นหาชื่อ, Username, ตำแหน่ง หรือเบอร์โทรแอดมิน..."
+                    className="w-full bg-transparent text-xs outline-none text-slate-700"
+                  />
+                  {adminSearchQuery && (
+                    <button onClick={() => setAdminSearchQuery('')} className="text-slate-400 hover:text-slate-600 text-xs">ล้าง</button>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-2">
                 <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  รายชื่อแอดมินใน Google Sheets ({filteredAdmins.length} / {adminUsers.length})
+                  {isSuperAdmin
+                    ? `รายชื่อแอดมินใน Google Sheets (${filteredAdmins.length} / ${adminUsers.length})`
+                    : `ข้อมูลบัญชีของคุณ`}
                 </p>
                 {filteredAdmins.length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-4">ไม่พบข้อมูลแอดมินที่ค้นหา</p>
@@ -472,9 +506,11 @@ export default function AdminManagementModal({
                         <button onClick={() => handleEditAdminClick(a)} className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer" title="แก้ไข">
                           <Edit2 className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleDeleteAdminClick(a)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer" title="ลบ">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isSuperAdmin && (
+                          <button onClick={() => handleDeleteAdminClick(a)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer" title="ลบ">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))
