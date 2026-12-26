@@ -99,6 +99,14 @@ const findStoredAdminName = (adminsList = []) => {
 export default function App() {
   const [userRole, setUserRole] = useState(localStorage.getItem('pwa_user_role') || 'portal');
   const [activeAdminName, setActiveAdminName] = useState(() => findStoredAdminName());
+  const [activeAdminUser, setActiveAdminUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pwa_admin_data');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [activeWorkerTeam, setActiveWorkerTeam] = useState(localStorage.getItem('pwa_worker_team') || '');
 
   const [currentView, setCurrentView] = useState('dashboard');
@@ -307,6 +315,20 @@ export default function App() {
     } else {
       localStorage.removeItem('pwa_admin_name');
     }
+
+    // ✅ บันทึกข้อมูลบัญชีแอดมินที่ล็อกอิน (สำหรับตรวจสอบสิทธิ์ใน AdminManagementModal)
+    if (adminData && typeof adminData === 'object') {
+      setActiveAdminUser(adminData);
+      localStorage.setItem('pwa_admin_data', JSON.stringify(adminData));
+    } else {
+      const matched = adminUsers.find(
+        (a) => String(a.name || '').trim() === String(resolvedName).trim() ||
+               String(a.username || '').trim() === String(resolvedName).trim()
+      ) || { username: resolvedName, name: resolvedName };
+      setActiveAdminUser(matched);
+      localStorage.setItem('pwa_admin_data', JSON.stringify(matched));
+    }
+
     setCurrentView('dashboard');
   };
 
@@ -320,9 +342,11 @@ export default function App() {
   const handleLogout = () => {
     setUserRole('portal');
     setActiveAdminName('');
+    setActiveAdminUser(null);
     setActiveWorkerTeam('');
     localStorage.removeItem('pwa_user_role');
     localStorage.removeItem('pwa_admin_name');
+    localStorage.removeItem('pwa_admin_data');
     localStorage.removeItem('pwa_worker_team');
     setCurrentView('dashboard');
     setIsMobileMenuOpen(false);
@@ -890,6 +914,7 @@ export default function App() {
         onEditWorkerAccount={handleEditWorkerAccount}
         onDeleteWorkerAccount={handleDeleteWorkerAccount}
         webAppUrl={WEB_APP_URL}
+        currentUser={activeAdminUser}
       />
     </div>
   );
