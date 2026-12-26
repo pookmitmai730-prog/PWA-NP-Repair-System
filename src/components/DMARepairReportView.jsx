@@ -784,6 +784,7 @@ function MapClickHandler({ onMapClick }) {
   });
   return null;
 }
+
 // 🗺️ ดักจับการคลิกและย้ายมุมมองแผนที่ภายใน Modal แก้ไขพิกัด
 function EditCoordsMapController({ lat, lng, onPickCoords }) {
   const map = useMapEvents({
@@ -848,7 +849,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
   const [isBatchSaving, setIsBatchSaving] = useState(false);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState('');
 
-  // 📍 State สำหรับหน้าต่างแก้ไขพิกัดเมื่อดับเบิลคลิกจุดซ่อมสีเขียว
+  // 📍 State สำหรับหน้าต่างแก้ไขพิกัดจุดซ่อม
   const [editingCoordsJob, setEditingCoordsJob] = useState(null);
   const [editLat, setEditLat] = useState('');
   const [editLng, setEditLng] = useState('');
@@ -1117,7 +1118,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     const chosenDmaName = selectedDmaZone.name;
     const activeKeys = Array.isArray(explicitSelectedKeys) ? explicitSelectedKeys : selectedRowKeys;
-    const targetJobs = displayedPendingJobsInDma.filter((j, idx) =>
+    const targetJobs = basePendingJobsInSelectedDma.filter((j, idx) =>
       activeKeys.includes(getJobUniqueKey(j, idx))
     );
     if (targetJobs.length === 0) return;
@@ -1167,7 +1168,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
 
     setSaveSuccessMessage(`บันทึกข้อมูล ${targetJobs.length} รายการ และอัปเดต ActionDma = "${chosenDmaName}" เรียบร้อยแล้ว`);
     setIsBatchSaving(false);
-  }, [batchSelectedTeam, selectedDmaZone, selectedRowKeys, displayedPendingJobsInDma]);
+  }, [batchSelectedTeam, selectedDmaZone, selectedRowKeys, basePendingJobsInSelectedDma]);
 
   const fetchTeamsList = async () => {
     try {
@@ -1212,7 +1213,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
       setVisibleFloatingZones((prev) => {
         const next = {};
         zones.forEach((z) => {
-          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : false; // <-- เปลี่ยนจาก true เป็น false
+          next[z.id] = prev[z.id] !== undefined ? prev[z.id] : false;
         });
         return next;
       });
@@ -1607,7 +1608,7 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     win.document.open();
     win.document.write(html);
     win.document.close();
-  }, [basePendingJobsInSelectedDma.length, getEffectiveActionDma, getEffectiveTechnician]);
+  }, [getEffectiveActionDma, getEffectiveTechnician]);
 
   const handleOpenPendingNewWindow = () => {
     if (!selectedDmaZone) return;
@@ -1669,7 +1670,6 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
     selectedRowKeysRef.current = selectedRowKeys;
   }, [selectedRowKeys]);
 
-  // อัปเดตหน้าต่างป๊อปอัพเฉพาะเมื่อข้อมูลหลักเปลี่ยน (ไม่รีเฟรชทับขณะผู้ใช้กำลังคลิกเลือกทีม)
   // อัปเดตหน้าต่างป๊อปอัพเฉพาะเมื่อข้อมูลหลักเปลี่ยน (ไม่รีเฟรชทับขณะผู้ใช้กำลังคลิกเลือกทีมหรือตัวกรอง)
   useEffect(() => {
     if (externalPendingWinRef.current && !externalPendingWinRef.current.closed && selectedDmaZone) {
@@ -2551,125 +2551,126 @@ export default function DmaMapReport({ jobs: propJobs, teams: propTeams = [] }) 
               )}
             </div>
           </aside>
+
           {/* 📝 กล่องแก้ไขพิกัดพร้อมแผนที่เลื่อนหาตำแหน่งได้ */}
-      {editingCoordsJob && (() => {
-        const parsedEditLat = parseFloat(editLat);
-        const parsedEditLng = parseFloat(editLng);
-        const hasValidCoords = !isNaN(parsedEditLat) && !isNaN(parsedEditLng);
-        const markerCenter = hasValidCoords ? [parsedEditLat, parsedEditLng] : defaultCenter;
+          {editingCoordsJob && (() => {
+            const parsedEditLat = parseFloat(editLat);
+            const parsedEditLng = parseFloat(editLng);
+            const hasValidCoords = !isNaN(parsedEditLat) && !isNaN(parsedEditLng);
+            const markerCenter = hasValidCoords ? [parsedEditLat, parsedEditLng] : defaultCenter;
 
-        return (
-          <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <form
-              onSubmit={handleSaveCoords}
-              className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-lg w-full p-5 space-y-4"
-            >
-              <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <MapPin className="w-5 h-5 text-emerald-600" />
-                    แก้ไขพิกัดจุดซ่อม
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    เลขที่รับแจ้ง:{' '}
-                    <span className="font-mono font-bold text-blue-600">
-                      {editingCoordsJob.JobID || editingCoordsJob.receivedNo || '-'}
-                    </span>
-                    {' '}• คลิกบนแผนที่หรือลากหมุดสีเขียวเพื่อเปลี่ยนตำแหน่ง
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingCoordsJob(null)}
-                  className="text-slate-400 hover:text-slate-600 p-1 rounded-xl cursor-pointer"
+            return (
+              <div className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+                <form
+                  onSubmit={handleSaveCoords}
+                  className="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-lg w-full p-5 space-y-4"
                 >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <MapPin className="w-5 h-5 text-emerald-600" />
+                        แก้ไขพิกัดจุดซ่อม
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        เลขที่รับแจ้ง:{' '}
+                        <span className="font-mono font-bold text-blue-600">
+                          {editingCoordsJob.JobID || editingCoordsJob.receivedNo || '-'}
+                        </span>
+                        {' '}• คลิกบนแผนที่หรือลากหมุดสีเขียวเพื่อเปลี่ยนตำแหน่ง
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCoordsJob(null)}
+                      className="text-slate-400 hover:text-slate-600 p-1 rounded-xl cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
 
-              {/* 🗺️ แผนที่เลือกตำแหน่งใหม่ */}
-              <div className="w-full h-[240px] rounded-2xl overflow-hidden border border-slate-200">
-                <MapContainer
-                  center={markerCenter}
-                  zoom={16}
-                  style={{ width: '100%', height: '100%' }}
-                >
-                  <TileLayer
-                    attribution={currentTile.attribution}
-                    url={currentTile.url}
-                  />
-                  <EditCoordsMapController
-                    lat={parsedEditLat}
-                    lng={parsedEditLng}
-                    onPickCoords={(newLat, newLng) => {
-                      setEditLat(newLat.toFixed(6));
-                      setEditLng(newLng.toFixed(6));
-                    }}
-                  />
-                  {hasValidCoords && (
-                    <Marker
-                      position={markerCenter}
-                      icon={smallGreenDotIcon}
-                      draggable={true}
-                      eventHandlers={{
-                        dragend: (e) => {
-                          const pos = e.target.getLatLng();
-                          setEditLat(pos.lat.toFixed(6));
-                          setEditLng(pos.lng.toFixed(6));
-                        }
-                      }}
-                    />
-                  )}
-                </MapContainer>
-              </div>
+                  {/* 🗺️ แผนที่เลือกตำแหน่งใหม่ */}
+                  <div className="w-full h-[240px] rounded-2xl overflow-hidden border border-slate-200">
+                    <MapContainer
+                      center={markerCenter}
+                      zoom={16}
+                      style={{ width: '100%', height: '100%' }}
+                    >
+                      <TileLayer
+                        attribution={currentTile.attribution}
+                        url={currentTile.url}
+                      />
+                      <EditCoordsMapController
+                        lat={parsedEditLat}
+                        lng={parsedEditLng}
+                        onPickCoords={(newLat, newLng) => {
+                          setEditLat(newLat.toFixed(6));
+                          setEditLng(newLng.toFixed(6));
+                        }}
+                      />
+                      {hasValidCoords && (
+                        <Marker
+                          position={markerCenter}
+                          icon={smallGreenDotIcon}
+                          draggable={true}
+                          eventHandlers={{
+                            dragend: (e) => {
+                              const pos = e.target.getLatLng();
+                              setEditLat(pos.lat.toFixed(6));
+                              setEditLng(pos.lng.toFixed(6));
+                            }
+                          }}
+                        />
+                      )}
+                    </MapContainer>
+                  </div>
 
-              {/* ช่องกรอกพิกัดแบบแก้ไขตัวเลขได้โดยตรง */}
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Latitude (ละติจูด)</label>
-                  <input
-                    type="text"
-                    value={editLat}
-                    onChange={(e) => setEditLat(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
-                    placeholder="เช่น 17.415700"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Longitude (ลองจิจูด)</label>
-                  <input
-                    type="text"
-                    value={editLng}
-                    onChange={(e) => setEditLng(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
-                    placeholder="เช่น 104.787700"
-                    required
-                  />
-                </div>
-              </div>
+                  {/* ช่องกรอกพิกัดแบบแก้ไขตัวเลขได้โดยตรง */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Latitude (ละติจูด)</label>
+                      <input
+                        type="text"
+                        value={editLat}
+                        onChange={(e) => setEditLat(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        placeholder="เช่น 17.415700"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Longitude (ลองจิจูด)</label>
+                      <input
+                        type="text"
+                        value={editLng}
+                        onChange={(e) => setEditLng(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        placeholder="เช่น 104.787700"
+                        required
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEditingCoordsJob(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingCoords}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
-                >
-                  <Save className="w-4 h-4" />
-                  {isSavingCoords ? 'กำลังบันทึก...' : 'บันทึกพิกัด'}
-                </button>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCoordsJob(null)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingCoords}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-4 h-4" />
+                      {isSavingCoords ? 'กำลังบันทึก...' : 'บันทึกพิกัด'}
+                    </button>
+                  </div>
+                </form>
               </div>
-            </form>
-          </div>
-        );
-      })()}
+            );
+          })()}
         </div>
       </div>
     </div>
