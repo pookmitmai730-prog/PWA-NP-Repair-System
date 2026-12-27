@@ -99,7 +99,7 @@ const userLocationIcon = L.divIcon({
 });
 
 // 🧮 แปลงคำแนะนำจาก OSRM เป็นภาษาไทยแบบเข้าใจง่าย
-const formatOsrmStepThai = (step) => {
+const formatOsrmStepThai = (step, targetTypeLabel = 'จุดดับเพลิง') => {
   if (!step || !step.maneuver) return 'ขับตรงไปตามเส้นทาง';
   const type = step.maneuver.type || '';
   const modifier = step.maneuver.modifier || '';
@@ -118,7 +118,7 @@ const formatOsrmStepThai = (step) => {
   const dir = modMap[modifier] || '';
 
   if (type === 'depart') return `เริ่มต้นออกเดินทาง${dir ? ` ${dir}` : ''}${roadName}`;
-  if (type === 'arrive') return 'ถึงจุดหมาย (จุดดับเพลิง)';
+  if (type === 'arrive') return `ถึงจุดหมาย (${targetTypeLabel})`;
   if (type === 'turn' || type === 'end of road') return `เลี้ยว${dir}${roadName}`;
   if (type === 'fork') return `ชิด${dir}${roadName}`;
   if (type === 'roundabout' || type === 'rotary') return `เข้าวงเวียนแล้วออก${roadName}`;
@@ -1347,8 +1347,8 @@ export default function HydrantFlushForm({ onClose }) {
   const [gpsError, setGpsError] = useState('');
   const [flyToUserTrigger, setFlyToUserTrigger] = useState(0);
 
-  // 🧭 สถานะระบบนำทางแบบเรียลไทม์ (OSRM Turn-by-Turn)
-  const [navTarget, setNavTarget] = useState(null);
+  // 🧭 สถานะระบบนำทางแบบเรียลไทม์ (รองรับทั้งจุดดับเพลิงและประตูน้ำ)
+  const [navTarget, setNavTarget] = useState(null); // { code, typeLabel, lat, lng }
   const [navRoute, setNavRoute] = useState(null); // { coords, distance, duration, steps }
   const [navLoading, setNavLoading] = useState(false);
   const [navError, setNavError] = useState('');
@@ -1398,12 +1398,12 @@ export default function HydrantFlushForm({ onClose }) {
   }, []);
 
   // 🛣️ คำนวณเส้นทางนำทางด้วย OSRM (ดึงเส้นทางจริงบนถนน)
-  const fetchNavigationRoute = useCallback(async (fromPos, toHydrant) => {
-    if (!fromPos || !toHydrant) return;
+  const fetchNavigationRoute = useCallback(async (fromPos, toTarget) => {
+    if (!fromPos || !toTarget) return;
     setNavLoading(true);
     setNavError('');
     try {
-      const url = `https://router.project-osrm.org/route/v1/driving/${fromPos.lng},${fromPos.lat};${toHydrant.lng},${toHydrant.lat}?overview=full&geometries=geojson&steps=true`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${fromPos.lng},${fromPos.lat};${toTarget.lng},${toTarget.lat}?overview=full&geometries=geojson&steps=true`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('ไม่สามารถคำนวณเส้นทางได้');
       const data = await res.json();
@@ -1425,7 +1425,7 @@ export default function HydrantFlushForm({ onClose }) {
       setNavRoute({
         coords: [
           [fromPos.lat, fromPos.lng],
-          [toHydrant.lat, toHydrant.lng]
+          [toTarget.lat, toTarget.lng]
         ],
         distance: null,
         duration: null,
@@ -1436,12 +1436,18 @@ export default function HydrantFlushForm({ onClose }) {
     }
   }, []);
 
-  const handleStartNavigation = useCallback((hydrant) => {
-    if (!hydrant) return;
+  const handleStartNavigation = useCallback((target, typeLabel = 'จุดดับเพลิง') => {
+    if (!target) return;
     setNewRecordModalHydrant(null);
-    setNavTarget(hydrant);
+    const normalizedTarget = {
+      code: target.hydrantCode || target.valveCode || target.title || '-',
+      typeLabel,
+      lat: Number(target.lat),
+      lng: Number(target.lng)
+    };
+    setNavTarget(normalizedTarget);
     if (userLocation) {
-      fetchNavigationRoute(userLocation, hydrant);
+      fetchNavigationRoute(userLocation, normalizedTarget);
     } else {
       setNavError('กำลังรอสัญญาณ GPS ตำแหน่งปัจจุบันของคุณ...');
     }
@@ -1951,9 +1957,9 @@ export default function HydrantFlushForm({ onClose }) {
                     </div>
                     <div className="min-w-0">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                        กำลังนำทางไปยังจุดดับเพลิง
+                        กำลังนำทางไปยัง{navTarget.typeLabel}
                       </p>
-                      <h4 className="text-sm font-bold truncate">{navTarget.hydrantCode}</h4>
+                      <h4 className="text-sm font-bold truncate">{navTarget.code}</h4>
                     </div>
                   </div>
                   <button
@@ -1989,7 +1995,7 @@ export default function HydrantFlushForm({ onClose }) {
                 {/* คำแนะนำเลี้ยวถัดไป */}
                 {nextNavStep && (
                   <div className="bg-blue-600/30 border border-blue-400/30 rounded-2xl px-3 py-2 text-xs text-blue-50 font-semibold leading-snug">
-                    {formatOsrmStepThai(nextNavStep)}
+                    {formatOsrmStepThai(nextNavStep, navTarget.typeLabel)}
                   </div>
                 )}
 
@@ -2133,11 +2139,27 @@ export default function HydrantFlushForm({ onClose }) {
                 </Polyline>
               ))}
 
-              {/* 🚰 ประตูน้ำ: แสดง รหัสประตูน้ำ, ขนาดประตูน้ำ, พิกัด */}
+              {/* 🚰 ประตูน้ำ: เพิ่มปุ่มนำทางส่วนบนสุดของป๊อบอัพ + แสดง รหัสประตูน้ำ, ขนาดประตูน้ำ, พิกัด */}
               {showValves && valves.map((valve) => (
                 <Marker key={valve.id} position={[valve.lat, valve.lng]} icon={valveIcon}>
                   <Popup>
-                    <div className="p-1 space-y-1 text-xs font-sans text-slate-800 min-w-[200px]">
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-1 space-y-1.5 text-xs font-sans text-slate-800 min-w-[210px]"
+                    >
+                      {/* 🧭 ปุ่มนำทางส่วนบนสุดของป๊อบอัพประตูน้ำ */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartNavigation(valve, 'ประตูน้ำ');
+                        }}
+                        className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-2 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98] cursor-pointer"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        นำทางไปยังจุดนี้
+                      </button>
+
                       <div className="flex items-center justify-between gap-2 border-b pb-1">
                         <span className="font-bold text-sky-800">รายละเอียดประตูน้ำ</span>
                         <span className="bg-cyan-100 text-cyan-800 text-[10px] font-bold px-2 py-0.5 rounded-full">ประตูน้ำ</span>
@@ -2172,7 +2194,7 @@ export default function HydrantFlushForm({ onClose }) {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleStartNavigation(hydrant);
+                              handleStartNavigation(hydrant, 'จุดดับเพลิง');
                             }}
                             className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-2 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98] cursor-pointer"
                           >
@@ -2230,7 +2252,7 @@ export default function HydrantFlushForm({ onClose }) {
                         <HydrantNewFlushForm
                           hydrant={hydrant}
                           onSaveFlushLog={handleSaveHydrantFlushLog}
-                          onNavigate={handleStartNavigation}
+                          onNavigate={(h) => handleStartNavigation(h, 'จุดดับเพลิง')}
                         />
                       )}
                     </Popup>
@@ -2373,7 +2395,7 @@ export default function HydrantFlushForm({ onClose }) {
             <HydrantNewFlushForm
               hydrant={newRecordModalHydrant}
               onSaveFlushLog={handleSaveHydrantFlushLog}
-              onNavigate={handleStartNavigation}
+              onNavigate={(h) => handleStartNavigation(h, 'จุดดับเพลิง')}
             />
           </div>
         </div>
