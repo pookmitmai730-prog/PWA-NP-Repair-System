@@ -1891,10 +1891,11 @@ export default function Field2({ jobs = [], teams = [], onUpdateJobStatus, onJob
                                   href={navUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
+                                  style={{ color: '#ffffff', textDecoration: 'none' }}
+                                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 !text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
                                 >
-                                  <Navigation className="w-3.5 h-3.5" />
-                                  นำทางไปยังจุดนี้
+                                  <Navigation className="w-3.5 h-3.5" style={{ color: '#ffffff' }} />
+                                  <span style={{ color: '#ffffff' }}>นำทางไปยังจุดนี้</span>
                                 </a>
                                 <div className="flex items-center justify-between gap-2 border-b pb-1 pt-0.5">
                                   <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
@@ -1928,10 +1929,11 @@ export default function Field2({ jobs = [], teams = [], onUpdateJobStatus, onJob
                                   href={navUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
+                                  style={{ color: '#ffffff', textDecoration: 'none' }}
+                                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 !text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
                                 >
-                                  <Navigation className="w-3.5 h-3.5" />
-                                  นำทางไปยังจุดนี้
+                                 <Navigation className="w-3.5 h-3.5" style={{ color: '#ffffff' }} />
+                                <span style={{ color: '#ffffff' }}>นำทางไปยังจุดนี้</span>
                                 </a>
                                 <div className="flex items-center justify-between gap-2 border-b pb-1 pt-0.5">
                                   <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
