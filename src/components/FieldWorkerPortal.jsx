@@ -400,8 +400,8 @@ export default function Field2({ jobs = [], teams = [], onUpdateJobStatus, onJob
   const defaultCenter = [17.4135, 104.7912];
   const [mapLayerMode, setMapLayerMode] = useState('streets');
   const [showPendingMarkers, setShowPendingMarkers] = useState(true);
-  const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
-  const [showFireHydrants, setShowFireHydrants] = useState(true);
+  const [showCompletedMarkers, setShowCompletedMarkers] = useState(false); // ซ่อนสีเขียวไว้ก่อน
+  const [showFireHydrants, setShowFireHydrants] = useState(false);    // ซ่อนดับเพลิงไว้ก่อน
   const [fireHydrants, setFireHydrants] = useState([]);
   const [loadingHydrants, setLoadingHydrants] = useState(false);
   const [hydrantsError, setHydrantsError] = useState('');
@@ -429,12 +429,6 @@ export default function Field2({ jobs = [], teams = [], onUpdateJobStatus, onJob
       setLoadingHydrants(false);
     }
   };
-
-  useEffect(() => {
-    if (activeTab === 'map' && showFireHydrants && !hasLoadedHydrantsRef.current) {
-      fetchFireHydrants();
-    }
-  }, [activeTab, showFireHydrants]);
 
   useEffect(() => {
     if (activeTab === 'map' && showFireHydrants && !hasLoadedHydrantsRef.current) {
