@@ -1,34 +1,58 @@
-import React, { useState, useEffect } from 'react';
-import { Truck, MapPin, Camera, CheckCircle2, Wrench, Send, Phone, User, LogOut, Lock, Navigation, AlertTriangle, PlusCircle, X, Edit3, Search, Loader2, Plus, Image as ImageIcon, Save, RotateCcw, ExternalLink, Clock, Calendar } from 'lucide-react';
-import { compressImage } from '../utils/imageCompressor';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Lock,
+  Wrench,
+  LogOut,
+  PlusCircle,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  Calendar,
+  User,
+  Phone,
+  MapPin,
+  Image as ImageIcon,
+  ExternalLink,
+  Navigation,
+  Truck,
+  RotateCcw,
+  Search,
+  X,
+  Edit3,
+  Plus,
+  Save,
+  Loader2,
+  Camera,
+  Send,
+  Crosshair,
+  Layers,
+  Eye,
+  EyeOff,
+  Flame
+} from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import initSqlJs from 'sql.js';
+import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 
-// 🌐 URL ของ Google Apps Script Web App
+// ⚠️ ตรวจสอบ URL ของ Web App และไฟล์ GeoPackage จุดดับเพลิงให้ตรงกับโปรเจกต์ของคุณ
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydqD3x19rIfyttJPLhZung7NxIBh4LXetkGlZbhW4GmqLtJ-LI6HQ0vX-p_vrJ-QsH9w/exec";
-
-// รายการอุปกรณ์สำรอง (Fallback Data)
-const DEFAULT_EQUIPMENT_LIST = [
-  { id: 'EQ-001', name: 'ข้อต่อตรง HDPE 110 มม.', unit: 'ตัว' },
-  { id: 'EQ-002', name: 'ท่อ HDPE ขนาด 110 มม.', unit: 'เมตร' },
-  { id: 'EQ-003', name: 'เทปพันเกลียว', unit: 'ม้วน' },
-  { id: 'EQ-004', name: 'กาวทาท่อ PVC', unit: 'กระป๋อง' },
-  { id: 'EQ-005', name: 'ข้อต่อตรง PVC 2 นิ้ว', unit: 'ตัว' },
-  { id: 'EQ-006', name: 'ประตูน้ำทองเหลือง 1 นิ้ว', unit: 'ตัว' },
-  { id: 'EQ-007', name: 'หน้าจานเหล็ก 110 มม.', unit: 'ชุด' },
-];
+const FIREHYDRANT_GPKG_URL = "/B5522027_FIREHYDRANT.gpkg";
 
 const THAI_MONTHS = {
-  'มกราคม': 0, 'ม.ค.': 0, 'มค': 0,
-  'กุมภาพันธ์': 1, 'ก.พ.': 1, 'กพ': 1,
-  'มีนาคม': 2, 'มี.ค.': 2, 'มีค': 2,
-  'เมษายน': 3, 'เม.ย.': 3, 'เมย': 3,
-  'พฤษภาคม': 4, 'พ.ค.': 4, 'พค': 4,
-  'มิถุนายน': 5, 'มิ.ย.': 5, 'มิย': 5,
-  'กรกฎาคม': 6, 'ก.ค.': 6, 'กค': 6,
-  'สิงหาคม': 7, 'ส.ค.': 7, 'สค': 7,
-  'กันยายน': 8, 'ก.ย.': 8, 'กย': 8,
-  'ตุลาคม': 9, 'ต.ค.': 9, 'ตค': 9,
-  'พฤศจิกายน': 10, 'พ.ย.': 10, 'พย': 10,
-  'ธันวาคม': 11, 'ธ.ค.': 11, 'ธค': 11,
+  'ม.ค.': 0, 'มกราคม': 0,
+  'ก.พ.': 1, 'กุมภาพันธ์': 1,
+  'มี.ค.': 2, 'มีนาคม': 2,
+  'เม.ย.': 3, 'เมษายน': 3,
+  'พ.ค.': 4, 'พฤษภาคม': 4,
+  'มิ.ย.': 5, 'มิถุนายน': 5,
+  'ก.ค.': 6, 'กรกฎาคม': 6,
+  'ส.ค.': 7, 'สิงหาคม': 7,
+  'ก.ย.': 8, 'กันยายน': 8,
+  'ต.ค.': 9, 'ตุลาคม': 9,
+  'พ.ย.': 10, 'พฤศจิกายน': 10,
+  'ธ.ค.': 11, 'ธันวาคม': 11
 };
 
 const THAI_FULL_MONTHS = [
@@ -36,17 +60,330 @@ const THAI_FULL_MONTHS = [
   'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
 ];
 
-export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLogout, onJobCreated }) {
-  const [currentTeam, setCurrentTeam] = useState(localStorage.getItem('pwa_worker_team') || '');
-  const [selectedJob, setSelectedJob] = useState(null);
-  const [activeTab, setActiveTab] = useState('assigned'); // 'assigned' | 'dma'
-  // เก็บเวลาที่เปิดใช้งานหน้านี้จากอุปกรณ์ (มือถือ/คอมพิวเตอร์)
-  const [pageOpenedAtMs] = useState(() => new Date().getTime());
-  
-  const [isAdHocModalOpen, setIsAdHocModalOpen] = useState(false);
-  const [completedSearchTerm, setCompletedSearchTerm] = useState('');
-  const [editingPhotoJob, setEditingPhotoJob] = useState(null);
+const DEFAULT_EQUIPMENT_LIST = [
+  { id: 1, name: 'ข้อต่อตรง HDPE', unit: 'ตัว' },
+  { id: 2, name: 'ข้องอ 90 HDPE', unit: 'ตัว' },
+  { id: 3, name: 'แคลมป์รัดแยก (Saddle)', unit: 'ตัว' },
+  { id: 4, name: 'เทปพันเกลียว', unit: 'ม้วน' },
+  { id: 5, name: 'กาวทาท่อ PVC', unit: 'กระป๋อง' },
+  { id: 6, name: 'ข้อต่อตรง PVC', unit: 'ตัว' },
+  { id: 7, name: 'ซ่อมแตกรั่ว (Repair Clamp)', unit: 'ตัว' }
+];
 
+const pipeTypes = ['HDPE', 'PVC', 'ST', 'GSP', 'AC', 'DI', 'อื่นๆ'];
+const pipeSizes = ['20', '25', '32', '40', '50', '63', '75', '80', '90', '100', '110', '150', '160', '200', '225', '250', '300', '315', '350', '400', '500', 'อื่นๆ'];
+const unrepairableReasons = [
+  'น้ำท่วมขัง / ระดับน้ำสูง',
+  'ติดอุปสรรคสิ่งปลูกสร้าง / แนวสายไฟ',
+  'รอรถขุด / เครื่องจักรหนักสนับสนุน',
+  'ไม่มีอุปกรณ์ / อะไหล่เฉพาะทาง',
+  'ติดต่อผู้แจ้งไม่ได้ / ไม่พบจุดรั่ว',
+  'อื่นๆ (ระบุในรายละเอียด)'
+];
+
+// 📍 ไอคอนสำหรับแผนที่ Leaflet
+const smallRedDotIcon = L.divIcon({
+  className: 'custom-red-dot',
+  html: `<div style="width:14px;height:14px;background:#ef4444;border:2px solid #ffffff;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div>`,
+  iconSize: [14, 14],
+  iconAnchor: [7, 7],
+  popupAnchor: [0, -8]
+});
+
+const smallGreenDotIcon = L.divIcon({
+  className: 'custom-green-dot',
+  html: `<div style="width:14px;height:14px;background:#10b981;border:2px solid #ffffff;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div>`,
+  iconSize: [14, 14],
+  iconAnchor: [7, 7],
+  popupAnchor: [0, -8]
+});
+
+const fireHydrantIcon = L.icon({
+  iconUrl: '/Firehydrant100.png', // วางไฟล์ไว้ในโฟลเดอร์ public/Firehydrant100.png
+  iconSize: [6, 8],            // ปรับขนาดไอคอนได้ตามต้องการ [กว้าง, สูง]
+  iconAnchor: [14, 14],          // จุดกึ่งกลางของไอคอน (ครึ่งหนึ่งของ iconSize)
+  popupAnchor: [0, -14],         // ตำแหน่งที่ Popup จะเด้งขึ้นด้านบนไอคอน
+  className: 'custom-hydrant-img'
+});
+
+const userLocationIcon = L.divIcon({
+  className: 'custom-user-location',
+  html: `<div style="position:relative;width:20px;height:20px;display:flex;align-items:center;justify-content:center;">
+    <span style="position:absolute;width:20px;height:20px;border-radius:50%;background:rgba(37,99,235,0.28);animation:ping 1.5s cubic-bezier(0,0,0.2,1) infinite;"></span>
+    <span style="position:relative;width:12px;height:12px;border-radius:50%;background:#2563eb;border:2.5px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.4);"></span>
+  </div>`,
+  iconSize: [20, 20],
+  iconAnchor: [10, 10],
+  popupAnchor: [0, -10]
+});
+
+// 🧭 คอนโทรลเลอร์สำหรับเลื่อนแผนที่ไปยังตำแหน่งปัจจุบันเมื่อกดปุ่ม "ตำแหน่งฉัน" หรือโหลดครั้งแรก
+function MapCenterController({ userLocation, shouldCenter, onCentered }) {
+  const map = useMap();
+  useEffect(() => {
+    if (shouldCenter && userLocation?.lat && userLocation?.lng) {
+      map.flyTo([userLocation.lat, userLocation.lng], 15, { duration: 1.0 });
+      onCentered();
+    }
+  }, [shouldCenter, userLocation, map, onCentered]);
+  return null;
+}
+
+// ฟังก์ชันบีบอัดรูปภาพก่อนอัปโหลด
+const compressImage = (file, maxWidth = 1024, quality = 0.7) => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target.result;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = (err) => reject(err);
+    };
+    reader.onerror = (err) => reject(err);
+  });
+};
+
+// ===== ฟังก์ชันช่วยอ่านไฟล์ GeoPackage (.gpkg) ด้วย sql.js และ WKB =====
+const pickAttrValue = (attrs, candidates) => {
+  if (!attrs) return '';
+  const keys = Object.keys(attrs);
+  for (const cand of candidates) {
+    const found = keys.find((k) => k.toLowerCase() === cand.toLowerCase());
+    if (found !== undefined && attrs[found] !== null && attrs[found] !== undefined && String(attrs[found]).trim() !== '') {
+      return attrs[found];
+    }
+  }
+  return '';
+};
+
+const createWkbReader = (rawBytes) => {
+  if (!rawBytes || rawBytes.length < 8) return null;
+  const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // ข้ามส่วนหัว GeoPackage Binary (GP)
+  let offset = 0;
+  if (bytes[0] === 0x47 && bytes[1] === 0x50) {
+    const flags = bytes[3];
+    const envelopeIndicator = (flags >> 1) & 0x07;
+    const envelopeSizes = [0, 32, 48, 48, 64];
+    offset = 8 + (envelopeSizes[envelopeIndicator] || 0);
+  }
+
+  if (offset + 5 > bytes.length) return null;
+
+  const readPointCoords = (le, hasZ, hasM) => {
+    const x = view.getFloat64(offset, le); offset += 8;
+    const y = view.getFloat64(offset, le); offset += 8;
+    if (hasZ) offset += 8;
+    if (hasM) offset += 8;
+    return [y, x]; // คืนค่า [lat, lng] สำหรับ Leaflet
+  };
+
+  return {
+    view,
+    bytes,
+    getOffset: () => offset,
+    setOffset: (v) => { offset = v; },
+    readUint8: () => { const v = view.getUint8(offset); offset += 1; return v; },
+    readUint32: (le) => { const v = view.getUint32(offset, le); offset += 4; return v; },
+    readPointCoords,
+    readGeomHeader: () => {
+      if (offset + 5 > bytes.length) return null;
+      const le = view.getUint8(offset) === 1; offset += 1;
+      const rawType = view.getUint32(offset, le); offset += 4;
+      let geomType = rawType;
+      let hasZ = false;
+      let hasM = false;
+      if (rawType >= 3000) { geomType = rawType - 3000; hasZ = true; hasM = true; }
+      else if (rawType >= 2000) { geomType = rawType - 2000; hasM = true; }
+      else if (rawType >= 1000) { geomType = rawType - 1000; hasZ = true; }
+      else {
+        hasZ = (rawType & 0x80000000) !== 0;
+        hasM = (rawType & 0x40000000) !== 0;
+        const hasSrid = (rawType & 0x20000000) !== 0;
+        geomType = rawType & 0xff;
+        if (hasSrid) offset += 4;
+      }
+      return { le, geomType, hasZ, hasM };
+    }
+  };
+};
+
+const parseGeoPackagePoint = (rawBytes) => {
+  const reader = createWkbReader(rawBytes);
+  if (!reader) return null;
+
+  const readPoint = () => {
+    const hdr = reader.readGeomHeader();
+    if (!hdr) return null;
+    if (hdr.geomType === 1) {
+      return reader.readPointCoords(hdr.le, hdr.hasZ, hdr.hasM);
+    }
+    if (hdr.geomType === 4) {
+      const count = reader.readUint32(hdr.le);
+      for (let i = 0; i < count; i++) {
+        const pt = readPoint();
+        if (pt) return pt;
+      }
+    }
+    return null;
+  };
+
+  return readPoint();
+};
+
+const withGpkgDatabase = async (url, callback) => {
+  const SQL = await initSqlJs({
+    locateFile: () => sqlWasmUrl
+  });
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`โหลดไฟล์ ${url} ไม่สำเร็จ (HTTP ${response.status})`);
+  }
+
+  const buffer = await response.arrayBuffer();
+  const db = new SQL.Database(new Uint8Array(buffer));
+
+  try {
+    const contentRes = db.exec("SELECT table_name FROM gpkg_contents WHERE data_type = 'features' LIMIT 1");
+    if (!contentRes.length || !contentRes[0].values.length) {
+      throw new Error(`ไม่พบตารางข้อมูลแผนที่ (features) ในไฟล์ ${url}`);
+    }
+    const tableName = contentRes[0].values[0][0];
+
+    const geomColRes = db.exec(`SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '${String(tableName).replace(/'/g, "''")}' LIMIT 1`);
+    const geomCol = (geomColRes.length && geomColRes[0].values.length)
+      ? geomColRes[0].values[0][0]
+      : 'geom';
+
+    const rowsRes = db.exec(`SELECT * FROM "${String(tableName).replace(/"/g, '""')}"`);
+    if (!rowsRes.length) return [];
+
+    const { columns, values } = rowsRes[0];
+    const geomIdx = columns.indexOf(geomCol);
+    if (geomIdx === -1) {
+      throw new Error(`ไม่พบคอลัมน์เรขาคณิต (${geomCol}) ในตาราง ${tableName}`);
+    }
+
+    return callback({ columns, values, geomIdx });
+  } finally {
+    db.close();
+  }
+};
+
+const extractFeatureAttrs = (columns, row, geomIdx) => {
+  const attrs = {};
+  columns.forEach((col, cIdx) => {
+    if (cIdx !== geomIdx) attrs[col] = row[cIdx];
+  });
+  return attrs;
+};
+
+const loadFireHydrantsFromGpkg = async (url) => {
+  return withGpkgDatabase(url, ({ columns, values, geomIdx }) => {
+    const hydrants = [];
+    values.forEach((row, idx) => {
+      const point = parseGeoPackagePoint(row[geomIdx]);
+      if (!point || isNaN(point[0]) || isNaN(point[1])) return;
+      const attrs = extractFeatureAttrs(columns, row, geomIdx);
+      const hydrantCode = pickAttrValue(attrs, ['hydrantcode', 'hydrant_code', 'code', 'id', 'fid']) || '-';
+      const hydrantSize = pickAttrValue(attrs, ['size', 'hydrantsize', 'hydrant_size', 'diameter', 'dn']) || '-';
+      hydrants.push({
+        id: `hydrant-${idx}-${hydrantCode}`,
+        lat: point[0],
+        lng: point[1],
+        hydrantCode: String(hydrantCode),
+        hydrantSize: String(hydrantSize)
+      });
+    });
+    return hydrants;
+  });
+};
+
+// ฟังก์ชันแปลงข้อมูลจุดดับเพลิงจาก JSON/GeoJSON หรือ GPKG Array (รองรับทั้งไฟล์ JSON และ GeoJSON)
+const parseHydrantFeatures = (rawData) => {
+  if (!rawData) return [];
+  const features = Array.isArray(rawData)
+    ? rawData
+    : Array.isArray(rawData.features)
+      ? rawData.features
+      : [];
+
+  return features
+    .map((f, idx) => {
+      const props = f.properties || f;
+      let lat = parseFloat(props.lat ?? props.latitude ?? props.Latitude ?? f.lat);
+      let lng = parseFloat(props.lng ?? props.longitude ?? props.Longitude ?? f.lng);
+
+      if ((isNaN(lat) || isNaN(lng)) && f.geometry && Array.isArray(f.geometry.coordinates)) {
+        lng = parseFloat(f.geometry.coordinates[0]);
+        lat = parseFloat(f.geometry.coordinates[1]);
+      }
+
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return null;
+
+      return {
+        id: props.id || props.OBJECTID || props.HydrantCode || `hydrant-${idx}`,
+        hydrantCode: props.HydrantCode || props.hydrantCode || props.code || props.CODE || '-',
+        hydrantSize: props.Size || props.size || props.HydrantSize || '-',
+        lat,
+        lng
+      };
+    })
+    .filter(Boolean);
+};
+
+export default function Field2({ jobs = [], teams = [], onUpdateJobStatus, onJobCreated, onLogout }) {
+  const [currentTeam, setCurrentTeam] = useState(() => localStorage.getItem('pwa_worker_team') || '');
+  const [teamListFromSheet, setTeamListFromSheet] = useState([]);
+  const [isLoadingTeams, setIsLoadingTeams] = useState(false);
+
+  const [activeTab, setActiveTab] = useState('assigned'); // 'assigned' | 'dma' | 'map'
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [editingPhotoJob, setEditingPhotoJob] = useState(null);
+  const [completedSearchTerm, setCompletedSearchTerm] = useState('');
+
+  const [equipmentList, setEquipmentList] = useState(DEFAULT_EQUIPMENT_LIST);
+  const [isLoadingEquipment, setIsLoadingEquipment] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [suggestions, setSuggestions] = useState([]);
+  const [selectedEquipmentItem, setSelectedEquipmentItem] = useState(null);
+  const [equipmentQuantity, setEquipmentQuantity] = useState(1);
+  const [equipmentUnitInput, setEquipmentUnitInput] = useState('');
+  const [selectedEquipmentList, setSelectedEquipmentList] = useState([]);
+
+  const [notes, setNotes] = useState('');
+  const [pipeType, setPipeType] = useState('HDPE');
+  const [pipeSize, setPipeSize] = useState('110');
+  const [images, setImages] = useState({ before: [], inProgress: [], after: [] });
+  const [coords, setCoords] = useState({ lat: null, lng: null });
+  const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [isNoEquipmentUsed, setIsNoEquipmentUsed] = useState(false);
+  const [isSurfaceRestored, setIsSurfaceRestored] = useState(false);
+  const [isUnrepairable, setIsUnrepairable] = useState(false);
+  const [unrepairableReasonType, setUnrepairableReasonType] = useState(unrepairableReasons[0]);
+  const [customUnrepairableReason, setCustomUnrepairableReason] = useState('');
+  const [unrepairableDetails, setUnrepairableDetails] = useState('');
+
+  const [isAdHocModalOpen, setIsAdHocModalOpen] = useState(false);
   const [adHocData, setAdHocData] = useState({
     receivedNo: '',
     reporterName: '',
@@ -57,50 +394,98 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     urgency: 'ด่วน'
   });
 
-  const [images, setImages] = useState({ before: [], inProgress: [], after: [] });
-  
-  const [equipmentList, setEquipmentList] = useState(DEFAULT_EQUIPMENT_LIST);
-  const [isLoadingEquipment, setIsLoadingEquipment] = useState(false);
-  
-  const [teamListFromSheet, setTeamListFromSheet] = useState([]);
-  const [isLoadingTeams, setIsLoadingTeams] = useState(false);
+  const [pageOpenedAtMs] = useState(() => Date.now());
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [suggestions, setSuggestions] = useState([]);
-  const [selectedEquipmentItem, setSelectedEquipmentItem] = useState(null);
-  const [equipmentUnitInput, setEquipmentUnitInput] = useState('');
-  const [equipmentQuantity, setEquipmentQuantity] = useState(1);
-  const [selectedEquipmentList, setSelectedEquipmentList] = useState([]);
-  const [notes, setNotes] = useState('');
+  // 🗺️ State สำหรับแท็บ "แผนที่จุดรับแจ้ง"
+  const defaultCenter = [17.4135, 104.7912];
+  const [mapLayerMode, setMapLayerMode] = useState('streets');
+  const [showPendingMarkers, setShowPendingMarkers] = useState(true);
+  const [showCompletedMarkers, setShowCompletedMarkers] = useState(true);
+  const [showFireHydrants, setShowFireHydrants] = useState(true);
+  const [fireHydrants, setFireHydrants] = useState([]);
+  const [loadingHydrants, setLoadingHydrants] = useState(false);
+  const [hydrantsError, setHydrantsError] = useState('');
+  const hasLoadedHydrantsRef = useRef(false);
 
-  const [isNoEquipmentUsed, setIsNoEquipmentUsed] = useState(false);
-  const [isSurfaceRestored, setIsSurfaceRestored] = useState(false);
+  // 📡 State สำหรับตำแหน่งปัจจุบัน (Real-time GPS)
+  const [userLocation, setUserLocation] = useState({ lat: null, lng: null, accuracy: null, updatedAt: '' });
+  const [userLocationError, setUserLocationError] = useState('');
+  const [shouldCenterMap, setShouldCenterMap] = useState(false);
+  const hasInitialCenteredRef = useRef(false);
 
-  const [isUnrepairable, setIsUnrepairable] = useState(false);
-  const [unrepairableReasonType, setUnrepairableReasonType] = useState('ติดสิ่งกีดขวาง/โครงสร้างอาคาร/สิ่งปลูกสร้าง');
-  const [customUnrepairableReason, setCustomUnrepairableReason] = useState('');
-  const [unrepairableDetails, setUnrepairableDetails] = useState('');
+  // 🔥 โหลดข้อมูลจุดดับเพลิงจากไฟล์ .gpkg ด้วย sql.js
+  const fetchFireHydrants = async () => {
+    setLoadingHydrants(true);
+    setHydrantsError('');
+    try {
+      const hydrants = await loadFireHydrantsFromGpkg(FIREHYDRANT_GPKG_URL);
+      hasLoadedHydrantsRef.current = true;
+      setFireHydrants(hydrants);
+    } catch (error) {
+      console.error("Error loading fire hydrant file:", error);
+      setHydrantsError(error?.message || `ไม่สามารถโหลดไฟล์ ${FIREHYDRANT_GPKG_URL} ได้`);
+      setFireHydrants([]);
+    } finally {
+      setLoadingHydrants(false);
+    }
+  };
 
-  const [pipeType, setPipeType] = useState('HDPE');
-  const [pipeSize, setPipeSize] = useState('110');
+  useEffect(() => {
+    if (activeTab === 'map' && showFireHydrants && !hasLoadedHydrantsRef.current) {
+      fetchFireHydrants();
+    }
+  }, [activeTab, showFireHydrants]);
 
-  const [coords, setCoords] = useState({ lat: null, lng: null });
-  const [isGettingLocation, setIsGettingLocation] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'map' && showFireHydrants && !hasLoadedHydrantsRef.current) {
+      fetchFireHydrants();
+    }
+  }, [activeTab, showFireHydrants]);
 
-  const pipeTypes = ['PB', 'PVC', 'AC', 'HDPE', 'GS', 'SP'];
-  const pipeSizes = ['20', '25', '40', '50', '100', '110', '150', '160', '200', '225', '250', '280', '300', '315', '400', '630'];
+  // 📡 ติดตามตำแหน่งปัจจุบัน (Real-time GPS watchPosition) เมื่อเปิดแท็บ "แผนที่จุดรับแจ้ง"
+  useEffect(() => {
+    if (activeTab !== 'map') return;
+    if (!navigator.geolocation) {
+      setUserLocationError('อุปกรณ์หรือเบราว์เซอร์ไม่รองรับการระบุตำแหน่ง GPS');
+      return;
+    }
 
-  const unrepairableReasons = [
-    'ติดสิ่งกีดขวาง/โครงสร้างอาคาร/สิ่งปลูกสร้าง',
-    'จำเป็นต้องใช้เครื่องจักรใหญ่/รถขุด (ตักเปิดหน้าดิน)',
-    'ต้องประสานตัดท่อเมนใหญ่/ดับน้ำพื้นที่กว้าง',
-    'ท่อวางลึกเกินศักยภาพเครื่องมือช่างภาคสนาม',
-    'รอหนังสืออนุญาตรื้อถอน/ขุดเจาะจากทางหลวงหรือท้องถิ่น',
-    'พบว่าเป็นท่อภายในบ้าน/หลังมาตรผู้ใช้น้ำ',
-    'หาจุดแตกรั่วไม่พบ (ต้องใช้เครื่องฟังเสียงสำรวจ)',
-    'อื่นๆ (ระบุในรายละเอียด)'
-  ];
+    setUserLocationError('');
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const nextLoc = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          updatedAt: new Date().toLocaleTimeString('th-TH', { hour12: false })
+        };
+        setUserLocation(nextLoc);
+        setUserLocationError('');
+
+        if (!hasInitialCenteredRef.current) {
+          setShouldCenterMap(true);
+          hasInitialCenteredRef.current = true;
+        }
+      },
+      (error) => {
+        console.error('GPS Watch Error:', error);
+        setUserLocationError('ไม่สามารถระบุตำแหน่งปัจจุบันได้ กรุณาเปิด GPS และอนุญาตสิทธิ์เข้าถึงตำแหน่ง');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [activeTab]);
+
+  // 🧭 ฟังก์ชันเปิดระบบนำทางแบบทันสมัย (Google Maps Directions พร้อมจุดเริ่มต้นเป็นตำแหน่งปัจจุบันถ้ามี)
+  const buildNavigationUrl = (destLat, destLng) => {
+    if (userLocation?.lat && userLocation?.lng) {
+      return `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${destLat},${destLng}&travelmode=driving`;
+    }
+    return `https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`;
+  };
 
   // 📲 แจ้งเตือนรายงานไปยัง Telegram เฉพาะตอนช่างปิดงาน / บันทึกผลซ่อม (ไม่เรียกตอนแก้ไขใบงานที่ปิดแล้ว)
   const sendCloseJobTelegramReport = async (jobPayload) => {
@@ -408,7 +793,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return 1;
   };
 
-  // ดึงค่าวันที่รับแจ้งดิบจากฟิลด์ที่เป็นไปได้ทั้งหมด
   const getRawReceivedDate = (job) => {
     return (
       job?.receivedAt ||
@@ -435,7 +819,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     const str = String(raw).trim();
     if (!str) return 0;
 
-    // 1) รูปแบบภาษาไทย เช่น "2 พฤศจิกายน 2569 เวลา 08.51 น." หรือ "2 พ.ย. 2569 08:51"
     const thaiMatch = str.match(/(\d{1,2})\s+([ก-์\.]+)\s+(\d{4})(?:\s*(?:เวลา)?\s*(\d{1,2})[:\.](\d{2})(?:[:\.](\d{2}))?)?/);
     if (thaiMatch) {
       const day = parseInt(thaiMatch[1], 10);
@@ -453,7 +836,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       }
     }
 
-    // 2) รูปแบบ DD/MM/YYYY หรือ DD/MM/YYYY HH:mm:ss
     if (str.includes('/') && !str.includes('T')) {
       const [datePart, timePart] = str.split(/\s+/);
       const parts = datePart.split('/');
@@ -475,16 +857,11 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
       }
     }
 
-    // 3) รูปแบบ YYYY-MM-DDTHH:mm:ss.sssZ หรือ YYYY-MM-DD HH:mm
     const ymdMatch = str.match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?(Z|[+-]\d{2}:?\d{2})?$/i);
     if (ymdMatch) {
       let year = parseInt(ymdMatch[1], 10);
-      if (year < 1000) {
-        year = 2500 + year;
-      }
-      if (year > 2400) {
-        year -= 543;
-      }
+      if (year < 1000) year = 2500 + year;
+      if (year > 2400) year -= 543;
 
       const mm = String(parseInt(ymdMatch[2], 10)).padStart(2, '0');
       const dd = String(parseInt(ymdMatch[3], 10)).padStart(2, '0');
@@ -502,7 +879,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return isNaN(ts) ? 0 : ts;
   };
 
-  // แปลงวันที่รับแจ้งเป็นรูปแบบภาษาไทย (พ.ศ.)
   const formatReceivedDateDisplay = (job) => {
     const raw = getRawReceivedDate(job);
     if (!raw || String(raw).trim() === '' || String(raw).trim() === '-') {
@@ -518,7 +894,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
         str.includes('T') ||
         str.includes('เวลา');
 
-      // ปรับชดเชยเวลาโซนไทย (+07:00) เมื่อเป็น ISO string ที่มี Z หรือ offset
       const isIsoWithZone = /T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
       const displayDate = isIsoWithZone ? new Date(ts + 7 * 60 * 60 * 1000) : new Date(ts);
 
@@ -539,7 +914,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return str;
   };
 
-  // คำนวณจำนวนวัน: เอาวันที่ที่เปิดใช้งานหน้านี้จากอุปกรณ์ (pageOpenedAtMs) ลบ ด้วยวันที่แจ้ง
   const getReceivedDurationInfo = (job) => {
     const receivedMs = parseReceivedTimestamp(job);
     if (!receivedMs || receivedMs <= 0) {
@@ -556,7 +930,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     };
   };
 
-  // เรียงลำดับจากระดับความเร่งด่วนก่อน แล้วตามวันเวลารับแจ้งก่อน (เก่า -> ใหม่)
   const sortJobsByUrgencyAndReceivedTime = (a, b) => {
     const urgencyA = a?.Notes || a?.notes || a?.urgency || a?.Urgency || 'ปกติ';
     const urgencyB = b?.Notes || b?.notes || b?.urgency || b?.Urgency || 'ปกติ';
@@ -569,7 +942,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return timeA - timeB;
   };
 
-  // ดึงค่าคอลัมน์ Status แบบตรงตัว
   const getRawStatusValue = (job) => {
     if (!job || typeof job !== 'object') return '';
     if (job.Status !== undefined && job.Status !== null) return String(job.Status).trim();
@@ -578,13 +950,11 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return matchedKey ? String(job[matchedKey] ?? '').trim() : '';
   };
 
-  // ตรวจสอบว่าคอลัมน์ Status เป็น Complete หรือไม่
   const isStatusComplete = (job) => {
     const rawStatus = getRawStatusValue(job).toLowerCase();
     return rawStatus === 'complete' || rawStatus === 'completed';
   };
 
-  // ดึงค่าคอลัมน์ ActionDma ว่ามีชื่อ DMA ในฟิลด์นี้หรือไม่
   const getActionDmaValue = (job) => {
     if (!job || typeof job !== 'object') return '';
     const candidateKeys = ['ActionDma', 'actionDma', 'actionDMA', 'ACTIONDMA', 'action_dma', 'Action_Dma', 'dma', 'DMA'];
@@ -611,7 +981,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return str;
   };
 
-  // ตัดเบอร์โทรต่อท้ายออกจากชื่อทีมซ่อมเพื่อเปรียบเทียบเฉพาะชื่อทีม
   const stripTeamPhoneSuffix = (rawName) => {
     let text = String(rawName || '').trim();
     if (!text) return '';
@@ -623,7 +992,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return text.replace(/\s+/g, ' ').trim().toLowerCase();
   };
 
-  // เรียงตามชื่อ DMA เดียวกันก่อน ค่อยแสดงข้อมูล DMA อื่น
   const sortDmaJobsByNameGroup = (a, b) => {
     const dmaA = getActionDmaValue(a);
     const dmaB = getActionDmaValue(b);
@@ -643,7 +1011,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return s;
   };
 
-  // ตรวจสอบว่าใบงานถูกปิดงาน/ซ่อมเสร็จแล้วหรือไม่
   const isJobClosedOrCompleted = (job) => {
     if (!job) return true;
     const normStatus = normalizeStatus(job.status || job.Status);
@@ -663,7 +1030,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     return assignee === myTeam || assignee.includes(myTeam) || myTeam.includes(assignee);
   };
 
-  // เทียบชื่อทีมซ่อมเฉพาะชื่อทีม โดยไม่สนใจเบอร์โทรต่อท้าย
   const isDmaTeamMatch = (rawAssignee, teamName) => {
     const myTeamClean = stripTeamPhoneSuffix(teamName);
     if (!myTeamClean) return true;
@@ -686,10 +1052,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     })
     .sort(sortJobsByUrgencyAndReceivedTime);
 
-  // เงื่อนไขจุดซ่อมท่อ DMA:
-  // 1) คอลัมน์ Status ต้องไม่ใช่ Complete
-  // 2) ActionDma มีชื่อ DMA ในฟิลด์
-  // 3) ชื่อทีมซ่อมตรงกับที่เลือกเปิดหน้านี้ โดยไม่ต้องสนใจเบอร์โทรต่อท้ายทีมซ่อม
   const dmaAssignedJobs = (jobs || [])
     .filter(j => {
       if (!j) return false;
@@ -704,6 +1066,60 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     .sort(sortDmaJobsByNameGroup);
 
   const displayedJobsInCurrentTab = activeTab === 'dma' ? dmaAssignedJobs : activeJobs;
+
+  // 🗺️ ข้อมูลจุดซ่อมสำหรับแท็บ "แผนที่จุดรับแจ้ง" (กรองเฉพาะงานของทีมที่ล็อกอินอยู่)
+  const mapCompletedJobs = useMemo(() => {
+    return (jobs || []).filter(job => {
+      if (!job) return false;
+      const status = (job.Status || job.status || '').toUpperCase();
+      if (status !== 'COMPLETED' && status !== 'COMPLETE') return false;
+
+      const jobTech = job.technician || job.Technician || job.techName || '';
+      if (!isTeamMatch(jobTech, currentTeam)) return false;
+
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      return !isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0;
+    });
+  }, [jobs, currentTeam]);
+
+  const mapPendingJobs = useMemo(() => {
+    return (jobs || []).filter(job => {
+      if (!job) return false;
+      const status = (job.Status || job.status || '').toUpperCase();
+      if (status === 'COMPLETED' || status === 'COMPLETE' || status === 'UNREPAIRABLE') return false;
+
+      const jobTech = job.technician || job.Technician || job.techName || '';
+      if (!isTeamMatch(jobTech, currentTeam)) return false;
+
+      const lat = parseFloat(job.Latitude || job.latitude);
+      const lng = parseFloat(job.Longitude || job.longitude);
+      return !isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0;
+    });
+  }, [jobs, currentTeam]);
+
+  const getMapTileLayerConfig = () => {
+    switch (mapLayerMode) {
+      case 'satellite':
+        return {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          attribution: '&copy; Esri'
+        };
+      case 'topo':
+        return {
+          url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+          attribution: '&copy; OpenTopoMap'
+        };
+      case 'streets':
+      default:
+        return {
+          url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          attribution: '&copy; OpenStreetMap'
+        };
+    }
+  };
+
+  const currentMapTile = getMapTileLayerConfig();
 
   const myCompletedJobs = (jobs || []).filter(j => {
     if (!j) return false;
@@ -749,7 +1165,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     setEquipmentUnitInput('');
   };
 
-  // แก้ไขใบงานที่ปิดไปแล้ว: ไม่ส่งแจ้งเตือนเข้า Telegram ซ้ำ
   const handleSaveUpdatedPhotos = async () => {
     if (!editingPhotoJob || isSubmitting) return;
 
@@ -902,7 +1317,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     );
   };
 
-  // บังคับให้ Google Sheets เก็บเบอร์โทรเป็นข้อความและคงเลข 0 ด้านหน้าไว้
   const formatPhoneForSheet = (rawPhone) => {
     const cleaned = String(rawPhone || '').trim();
     if (!cleaned || cleaned === '-') return '-';
@@ -1013,7 +1427,6 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
     }
   };
 
-  // ช่างปิดงาน / บันทึกผลซ่อม: แจ้งรายงานไปยัง Telegram
   const handleSubmitFix = async (e) => {
     e.preventDefault();
     if (!selectedJob || isSubmitting) return;
@@ -1267,7 +1680,7 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
         {!selectedJob && !editingPhotoJob ? (
           <div className="space-y-6">
             <div className="space-y-3">
-              {/* แทบรายการงานซ่อมค้างรับผิดชอบ + แทบจุดซ่อมท่อ DMA */}
+              {/* แทบรายการงานซ่อมค้างรับผิดชอบ + แทบจุดซ่อมท่อ DMA + แทบแผนที่จุดรับแจ้ง */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 <button
                   type="button"
@@ -1291,9 +1704,299 @@ export default function FieldWorkerPortal({ jobs, onUpdateJobStatus, teams, onLo
                 >
                   จุดซ่อมท่อ DMA ({dmaAssignedJobs.length} งาน)
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('map')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+                    activeTab === 'map'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  แผนที่จุดรับแจ้ง
+                </button>
               </div>
 
-              {displayedJobsInCurrentTab.length === 0 ? (
+              {activeTab === 'map' ? (
+                /* 🗺️ หน้าแผนที่จุดรับแจ้ง (แสดงเฉพาะ จุดรอดำเนินการ, จุดดำเนินการแล้ว, จุดดับเพลิง และตำแหน่งปัจจุบัน) */
+                <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                  {/* สถานะตำแหน่งปัจจุบัน Real-time */}
+                  <div className="flex items-center justify-between gap-2 bg-blue-50/80 border border-blue-200 px-3 py-2 rounded-xl text-[11px]">
+                    <div className="min-w-0">
+                      <div className="font-bold text-blue-900 flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full ${userLocation.lat ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                        ตำแหน่งปัจจุบัน (อัปเดตอัตโนมัติ)
+                      </div>
+                      {userLocation.lat && userLocation.lng ? (
+                        <div className="text-blue-700 font-mono text-[10px] truncate mt-0.5">
+                          {userLocation.lat.toFixed(6)}, {userLocation.lng.toFixed(6)}
+                          {userLocation.updatedAt ? ` • ${userLocation.updatedAt}` : ''}
+                        </div>
+                      ) : (
+                        <div className="text-amber-700 text-[10px] mt-0.5">
+                          {userLocationError || 'กำลังค้นหาสัญญาณ GPS...'}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (userLocation.lat && userLocation.lng) {
+                          setShouldCenterMap(true);
+                        } else if (navigator.geolocation) {
+                          navigator.geolocation.getCurrentPosition(
+                            (pos) => {
+                              setUserLocation({
+                                lat: pos.coords.latitude,
+                                lng: pos.coords.longitude,
+                                accuracy: pos.coords.accuracy,
+                                updatedAt: new Date().toLocaleTimeString('th-TH', { hour12: false })
+                              });
+                              setShouldCenterMap(true);
+                            },
+                            () => setUserLocationError('ไม่สามารถดึงตำแหน่งได้ กรุณาเปิด GPS')
+                          );
+                        }
+                      }}
+                      className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-xl font-bold flex items-center gap-1 shrink-0 cursor-pointer active:scale-95"
+                    >
+                      <Crosshair className="w-3.5 h-3.5" /> ตำแหน่งฉัน
+                    </button>
+                  </div>
+
+                  {/* ปุ่มเลือกรูปแบบแผนที่ */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1 mr-1">
+                      <Layers className="w-3.5 h-3.5 text-blue-600" /> พื้นหลัง:
+                    </span>
+                    {[
+                      { id: 'streets', label: 'ถนน' },
+                      { id: 'satellite', label: 'ดาวเทียม' },
+                      { id: 'topo', label: 'ภูมิประเทศ' }
+                    ].map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setMapLayerMode(mode.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          mapLayerMode === mode.id
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* เลเยอร์ข้อมูล (เฉพาะ 3 เลเยอร์ตามต้องการ) */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowPendingMarkers((prev) => !prev)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                        showPendingMarkers
+                          ? 'bg-red-50 border-red-200 text-red-700'
+                          : 'bg-white border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-500 border border-white shadow-xs" />
+                      <span>รอดำเนินการ ({mapPendingJobs.length})</span>
+                      {showPendingMarkers ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowCompletedMarkers((prev) => !prev)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                        showCompletedMarkers
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-white border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white shadow-xs" />
+                      <span>ดำเนินการแล้ว ({mapCompletedJobs.length})</span>
+                      {showCompletedMarkers ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowFireHydrants((prev) => !prev)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                        showFireHydrants
+                          ? 'bg-orange-50 border-orange-200 text-orange-700'
+                          : 'bg-white border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5 text-orange-600" />
+                      <span>จุดดับเพลิง{loadingHydrants ? ' (โหลด...)' : hasLoadedHydrantsRef.current ? ` (${fireHydrants.length})` : ''}</span>
+                      {showFireHydrants ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+                  </div>
+
+                  {hydrantsError && (
+                    <p className="text-[11px] text-rose-600 font-medium">{hydrantsError}</p>
+                  )}
+
+                  {/* ตัวแผนที่ Leaflet */}
+                  <div className="w-full h-[500px] rounded-2xl overflow-hidden border border-slate-200 relative z-0">
+                    <MapContainer
+                      center={userLocation.lat && userLocation.lng ? [userLocation.lat, userLocation.lng] : defaultCenter}
+                      zoom={13}
+                      style={{ width: '100%', height: '100%' }}
+                    >
+                      <TileLayer attribution={currentMapTile.attribution} url={currentMapTile.url} />
+                      <MapCenterController
+                        userLocation={userLocation}
+                        shouldCenter={shouldCenterMap}
+                        onCentered={() => setShouldCenterMap(false)}
+                      />
+
+                      {/* 🔵 ตำแหน่งปัจจุบันของคนเปิดหน้านี้ */}
+                      {userLocation.lat && userLocation.lng && (
+                        <>
+                          {userLocation.accuracy && (
+                            <Circle
+                              center={[userLocation.lat, userLocation.lng]}
+                              radius={Math.min(userLocation.accuracy, 200)}
+                              pathOptions={{ color: '#2563eb', fillColor: '#3b82f6', fillOpacity: 0.12, weight: 1 }}
+                            />
+                          )}
+                          <Marker position={[userLocation.lat, userLocation.lng]} icon={userLocationIcon}>
+                            <Popup>
+                              <div className="p-1 text-xs font-sans text-slate-800 space-y-1">
+                                <p className="font-bold text-blue-700">ตำแหน่งปัจจุบันของคุณ</p>
+                                <p className="font-mono text-[11px] text-slate-600">
+                                  {userLocation.lat.toFixed(6)}, {userLocation.lng.toFixed(6)}
+                                </p>
+                                {userLocation.updatedAt && (
+                                  <p className="text-[10px] text-slate-500">อัปเดตล่าสุด: {userLocation.updatedAt}</p>
+                                )}
+                              </div>
+                            </Popup>
+                          </Marker>
+                        </>
+                      )}
+
+                      {/* 🔴 จุดซ่อมที่รอดำเนินการ */}
+                      {showPendingMarkers && mapPendingJobs.map((job, idx) => {
+                        const lat = parseFloat(job.Latitude || job.latitude);
+                        const lng = parseFloat(job.Longitude || job.longitude);
+                        const navUrl = buildNavigationUrl(lat, lng);
+                        return (
+                          <Marker
+                            key={`map-pending-${job.JobID || job.receivedNo || job.id || idx}`}
+                            position={[lat, lng]}
+                            icon={smallRedDotIcon}
+                          >
+                            <Popup>
+                              <div className="p-1 space-y-1.5 text-xs font-sans text-slate-800 min-w-[200px]">
+                                {/* ปุ่มนำทางด้านบนป๊อบอัพ */}
+                                <a
+                                  href={navUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
+                                >
+                                  <Navigation className="w-3.5 h-3.5" />
+                                  นำทางไปยังจุดนี้
+                                </a>
+                                <div className="flex items-center justify-between gap-2 border-b pb-1 pt-0.5">
+                                  <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
+                                  <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full">รอดำเนินการ</span>
+                                </div>
+                                <p><strong>สถานที่:</strong> {job.Location || job.location || '-'}</p>
+                                <p><strong>ปัญหา:</strong> {job.IssueType || job.complaintTopic || '-'}</p>
+                                <p className="text-[11px] text-slate-500"><strong>แจ้ง:</strong> {formatReceivedDateDisplay(job)}</p>
+                                <p className="text-[11px] text-slate-700"><strong>ทีมซ่อม:</strong> {job.Technician || job.technician || '-'}</p>
+                              </div>
+                            </Popup>
+                          </Marker>
+                        );
+                      })}
+
+                      {/* 🟢 จุดซ่อมที่ดำเนินการแล้ว */}
+                      {showCompletedMarkers && mapCompletedJobs.map((job, idx) => {
+                        const lat = parseFloat(job.Latitude || job.latitude);
+                        const lng = parseFloat(job.Longitude || job.longitude);
+                        const navUrl = buildNavigationUrl(lat, lng);
+                        return (
+                          <Marker
+                            key={`map-done-${job.JobID || job.receivedNo || job.id || idx}`}
+                            position={[lat, lng]}
+                            icon={smallGreenDotIcon}
+                          >
+                            <Popup>
+                              <div className="p-1 space-y-1.5 text-xs font-sans text-slate-800 min-w-[200px]">
+                                {/* ปุ่มนำทางด้านบนป๊อบอัพ */}
+                                <a
+                                  href={navUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
+                                >
+                                  <Navigation className="w-3.5 h-3.5" />
+                                  นำทางไปยังจุดนี้
+                                </a>
+                                <div className="flex items-center justify-between gap-2 border-b pb-1 pt-0.5">
+                                  <span className="font-mono font-bold text-blue-600">{job.JobID || job.receivedNo || '-'}</span>
+                                  <span className="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full">ดำเนินการแล้ว</span>
+                                </div>
+                                <p><strong>สถานที่:</strong> {job.Location || job.location || '-'}</p>
+                                <p>
+                                  <strong>ชนิด/ขนาดท่อ:</strong>{' '}
+                                  <span className="text-orange-600 font-bold">
+                                    {job.PipeType && job.PipeType !== '-' && job.PipeSize && job.PipeSize !== '-'
+                                      ? `${job.PipeType} (${job.PipeSize} มม.)`
+                                      : (job.Equipment || job.equipment || 'อื่นๆ')}
+                                  </span>
+                                </p>
+                                <p className="text-[11px] text-slate-500"><strong>ซ่อมเสร็จ:</strong> {job.ClosedAt || job.closedAt || '-'}</p>
+                                <p className="text-[11px] text-slate-700"><strong>ทีมซ่อม:</strong> {job.Technician || job.technician || '-'}</p>
+                              </div>
+                            </Popup>
+                          </Marker>
+                        );
+                      })}
+
+                      {/* 🔥 จุดดับเพลิง */}
+                      {showFireHydrants && fireHydrants.map((hydrant) => {
+                        const navUrl = buildNavigationUrl(hydrant.lat, hydrant.lng);
+                        return (
+                          <Marker
+                            key={hydrant.id}
+                            position={[hydrant.lat, hydrant.lng]}
+                            icon={fireHydrantIcon}
+                          >
+                            <Popup>
+                              <div className="p-1 space-y-1.5 text-xs font-sans text-slate-800 min-w-[200px]">
+                                {/* ปุ่มนำทางด้านบนป๊อบอัพ */}
+                                <a
+                                  href={navUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full bg-gradient-to-r from-orange-500 to-rose-600 hover:from-orange-600 hover:to-rose-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition no-underline"
+                                >
+                                  <Navigation className="w-3.5 h-3.5" />
+                                  นำทางไปยังจุดดับเพลิง
+                                </a>
+                                <div className="flex items-center justify-between gap-2 border-b pb-1 pt-0.5">
+                                  <span className="font-bold text-orange-700">รายละเอียดจุดดับเพลิง</span>
+                                  <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">จุดดับเพลิง</span>
+                                </div>
+                                <p className="text-[11px] text-slate-700"><strong>รหัสดับเพลิง:</strong> <span className="font-mono font-bold text-slate-900">{hydrant.hydrantCode}</span></p>
+                                <p className="text-[11px] text-slate-700"><strong>ขนาดดับเพลิง:</strong> {hydrant.hydrantSize}</p>
+                                <p className="text-[11px] text-slate-700"><strong>พิกัด:</strong> <span className="font-mono">{hydrant.lat.toFixed(6)}, {hydrant.lng.toFixed(6)}</span></p>
+                              </div>
+                            </Popup>
+                          </Marker>
+                        );
+                      })}
+                    </MapContainer>
+                  </div>
+                </div>
+              ) : displayedJobsInCurrentTab.length === 0 ? (
                 <div className="bg-white p-6 rounded-2xl text-center space-y-2 border border-slate-200">
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
                   <p className="text-sm font-bold text-slate-700">
