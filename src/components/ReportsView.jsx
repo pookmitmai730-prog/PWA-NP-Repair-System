@@ -711,20 +711,19 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
           .header-spacer { width: 58px; flex-shrink: 0; }
           .info-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px 15px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; line-height: 1.6; }
           .info-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; border-top: 1px solid #e2e8f0; padding-top: 6px; }
-          .section-block { page-break-inside: avoid; margin-bottom: 15px; }
-          .section-title { font-weight: bold; font-size: 12px; background: #e2e8f0; color: #1e293b; padding: 6px 10px; margin-bottom: 8px; border-radius: 5px; }
-          .img-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-          .img-card { border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; min-height: 150px; padding: 6px; display: flex; align-items: center; justify-content: center; background: #f8fafc; page-break-inside: avoid; box-sizing: border-box; }
-          .img-card img { width: 100%; height: auto; max-height: 210px; object-fit: contain; display: block; border-radius: 4px; }
+          .section-block { margin-bottom: 12px; }
+          .section-title { font-weight: bold; font-size: 12px; background: #e2e8f0; color: #1e293b; padding: 6px 10px; margin-bottom: 8px; border-radius: 5px; break-after: avoid; page-break-after: avoid; }
+          .img-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+          .img-card { border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; aspect-ratio: 4 / 3; padding: 4px; display: flex; align-items: center; justify-content: center; background: #f8fafc; break-inside: avoid; page-break-inside: avoid; box-sizing: border-box; }
+          .img-card img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 4px; }
           .no-img { font-size: 11px; color: #94a3b8; text-align: center; padding: 12px; border: 1px dashed #cbd5e1; border-radius: 6px; }
-          .signature-section { margin-top: 30px; display: flex; justify-content: flex-end; page-break-inside: avoid; }
+          .signature-section { margin-top: 30px; display: flex; justify-content: flex-end; page-break-inside: avoid; break-inside: avoid; }
           .signature-box { text-align: center; width: 240px; font-size: 12px; line-height: 1.8; }
           .print-btn { display: block; width: 100%; background: #059669; color: white; border: none; padding: 10px; font-size: 13px; font-weight: bold; border-radius: 8px; cursor: pointer; margin-bottom: 15px; text-align: center; }
           @media print {
             .print-btn { display: none; }
             body { padding: 0; background: none; }
             .container { border: none; padding: 0; width: 100%; max-width: 100%; }
-            .img-card img { max-height: 195px; }
           }
         </style>
       </head>
@@ -738,7 +737,6 @@ export default function ReportsView({ jobs, currentUser, teams = [], workerAccou
               <h2>รายงานผลการปฏิบัติงานซ่อมท่อประปา</h2>
               <div class="header-coord-bar">
                 <span><strong>เลขที่รับแจ้ง:</strong> <span style="font-family: monospace; color: #2563eb; font-weight: bold;">${job.JobID || job.receivedNo || '-'}</span></span>
-                <span><strong>พิกัดจุดซ่อมท่อ:</strong> ${mapsLinkHtml}</span>
               </div>
             </div>
             <div class="header-spacer"></div>
