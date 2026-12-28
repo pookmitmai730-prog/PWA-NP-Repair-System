@@ -70,7 +70,7 @@ const DEFAULT_EQUIPMENT_LIST = [
   { id: 7, name: 'ซ่อมแตกรั่ว (Repair Clamp)', unit: 'ตัว' }
 ];
 
-const pipeTypes = ['HDPE', 'PVC', 'ST', 'GSP', 'AC', 'DI', 'อื่นๆ'];
+const pipeTypes = ['HDPE', 'PVC', 'ST', 'GSP', 'AC', 'DI','PB' 'อื่นๆ'];
 const pipeSizes = ['20', '25', '32', '40', '50', '63', '75', '80', '90', '100', '110', '150', '160', '200', '225', '250', '300', '315', '350', '400', '500', 'อื่นๆ'];
 const unrepairableReasons = [
   'น้ำท่วมขัง / ระดับน้ำสูง',
