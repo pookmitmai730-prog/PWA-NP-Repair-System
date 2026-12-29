@@ -55,10 +55,12 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
 
   const [pipelineSearch, setPipelineSearch] = useState('');
 
-  // 📄 State สำหรับการแบ่งหน้าสถานะ "มอบหมายช่างแล้ว" และ "ซ่อมเสร็จสิ้น" (หน้าละ 10 รายการ)
+  // 📄 State สำหรับการแบ่งหน้าทุกสถานะ (หน้าละ 20 รายการ)
+  const [pendingPage, setPendingPage] = useState(1);
   const [dispatchedPage, setDispatchedPage] = useState(1);
+  const [inProgressPage, setInProgressPage] = useState(1);
   const [completedPage, setCompletedPage] = useState(1);
-  const itemsPerPage = 10;
+  const itemsPerPage = 20;
 
   const [editingTeamJob, setEditingTeamJob] = useState(null);
   const [newSelectedTeam, setNewSelectedTeam] = useState('');
@@ -904,6 +906,32 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
     setIsMapModalOpen(true);
   };
 
+  const resetAllPages = () => {
+    setPendingPage(1);
+    setDispatchedPage(1);
+    setInProgressPage(1);
+    setCompletedPage(1);
+  };
+
+  const getCurrentPageByColumn = (colId) => {
+    if (colId === 'PENDING') return pendingPage;
+    if (colId === 'DISPATCHED') return dispatchedPage;
+    if (colId === 'IN_PROGRESS') return inProgressPage;
+    return completedPage;
+  };
+
+  const setCurrentPageByColumn = (colId, updater) => {
+    if (colId === 'PENDING') {
+      setPendingPage(updater);
+    } else if (colId === 'DISPATCHED') {
+      setDispatchedPage(updater);
+    } else if (colId === 'IN_PROGRESS') {
+      setInProgressPage(updater);
+    } else {
+      setCompletedPage(updater);
+    }
+  };
+
   return (
     <div className="space-y-4 font-sans">
       <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
@@ -921,8 +949,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
             value={pipelineSearch}
             onChange={(e) => {
               setPipelineSearch(e.target.value);
-              setDispatchedPage(1);
-              setCompletedPage(1);
+              resetAllPages();
             }}
             placeholder="ค้นหาเลขรับแจ้ง, ชื่อ, สถานที่..."
             className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
@@ -931,8 +958,7 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
             <button
               onClick={() => {
                 setPipelineSearch('');
-                setDispatchedPage(1);
-                setCompletedPage(1);
+                resetAllPages();
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
             >
@@ -977,17 +1003,11 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
             colJobs.sort((a, b) => getJobDateValue(b) - getJobDateValue(a));
           }
 
-          let paginatedJobs = colJobs;
-          let totalPages = 1;
-          const isPaginatedColumn = col.id === 'DISPATCHED' || col.id === 'COMPLETED';
-          const currentPage = col.id === 'DISPATCHED' ? dispatchedPage : completedPage;
-
-          if (isPaginatedColumn) {
-            totalPages = Math.ceil(colJobs.length / itemsPerPage) || 1;
-            const safePage = Math.min(currentPage, totalPages);
-            const startIndex = (safePage - 1) * itemsPerPage;
-            paginatedJobs = colJobs.slice(startIndex, startIndex + itemsPerPage);
-          }
+          const currentPage = getCurrentPageByColumn(col.id);
+          const totalPages = Math.ceil(colJobs.length / itemsPerPage) || 1;
+          const safePage = Math.min(currentPage, totalPages);
+          const startIndex = (safePage - 1) * itemsPerPage;
+          const paginatedJobs = colJobs.slice(startIndex, startIndex + itemsPerPage);
 
           return (
             <div key={col.id} className={`rounded-3xl border ${col.border} ${col.bgLight} p-4 flex flex-col min-h-[500px]`}>
@@ -1212,34 +1232,22 @@ export default function JobPipeline({ jobs, onStatusChange, workerAccounts = [] 
                 )}
               </div>
 
-              {/* 📄 แผงควบคุมการเปลี่ยนหน้า (Pagination) สำหรับคอลัมน์ DISPATCHED และ COMPLETED */}
-              {isPaginatedColumn && colJobs.length > itemsPerPage && (
+              {/* 📄 แผงควบคุมการเปลี่ยนหน้า (Pagination) สำหรับทุกสถานะ หน้าละ 20 รายการ */}
+              {colJobs.length > itemsPerPage && (
                 <div className="pt-3 mt-3 border-t border-slate-200/60 flex items-center justify-between text-xs font-medium text-slate-600">
                   <button
-                    onClick={() => {
-                      if (col.id === 'DISPATCHED') {
-                        setDispatchedPage(prev => Math.max(prev - 1, 1));
-                      } else {
-                        setCompletedPage(prev => Math.max(prev - 1, 1));
-                      }
-                    }}
-                    disabled={currentPage === 1}
+                    onClick={() => setCurrentPageByColumn(col.id, prev => Math.max(prev - 1, 1))}
+                    disabled={safePage === 1}
                     className="p-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 cursor-pointer shadow-xs"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" /> ก่อนหน้า
                   </button>
                   <span className="font-bold text-slate-700 font-mono">
-                    {Math.min(currentPage, totalPages)} / {totalPages}
+                    {safePage} / {totalPages}
                   </span>
                   <button
-                    onClick={() => {
-                      if (col.id === 'DISPATCHED') {
-                        setDispatchedPage(prev => Math.min(prev + 1, totalPages));
-                      } else {
-                        setCompletedPage(prev => Math.min(prev + 1, totalPages));
-                      }
-                    }}
-                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPageByColumn(col.id, prev => Math.min(prev + 1, totalPages))}
+                    disabled={safePage >= totalPages}
                     className="p-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 cursor-pointer shadow-xs"
                   >
                     ถัดไป <ChevronRight className="w-3.5 h-3.5" />
